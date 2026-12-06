@@ -316,9 +316,9 @@ final class Monitor: ObservableObject {
         }
         if !snapshot.power.isEmpty {
             var readings = snapshot.power
-            if let i = readings.firstIndex(where: { $0.part == PowerMeter.rest }) {
-                recentRest = Array((recentRest + [readings[i].watts]).suffix(3))
-                readings[i] = PowerReading(part: PowerMeter.rest, watts: PowerMeter.median(recentRest) ?? readings[i].watts)
+            if let r = readings.first(where: { $0.part == PowerMeter.rest }) {
+                recentRest = Array((recentRest + [r.watts]).suffix(3))
+                readings = PowerMeter.withRest(readings, rest: PowerMeter.median(recentRest) ?? r.watts)
             }
             power = readings
             if !Demo.isOn, powerPeaks.add(power) { savePowerPeaks() }

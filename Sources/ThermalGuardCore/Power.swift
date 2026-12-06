@@ -80,13 +80,30 @@ public enum PowerMeter {
         return s.count % 2 == 1 ? s[s.count / 2] : (s[s.count / 2 - 1] + s[s.count / 2]) / 2
     }
 
+    /// Sets the rest of the Mac to `rest`, and the total to the sum of all parts, so the parts that the app shows add
+    /// up to the total. The app passes the median of the last readings of the rest.
+    public static func withRest(_ readings: [PowerReading], rest: Double) -> [PowerReading] {
+        let chipSum = readings.filter { chipParts.contains($0.part) }.map(\.watts).reduce(0, +)
+        return readings.map { r in
+            switch r.part {
+            case PowerMeter.rest: return PowerReading(part: r.part, watts: rest)
+            case total: return PowerReading(part: r.part, watts: chipSum + rest)
+            default: return r
+            }
+        }
+    }
+
     /// Puts the readings in display order. With chip readings and a total, adds the rest of the Mac. The SMC lags
     /// about a second behind the chip, so the rest can come out below 0 for a moment when the load changes. Then it
     /// is 0.
     static func combine(chip: [String: Double], smc: [PowerReading]) -> [PowerReading] {
         var all = chip.map { PowerReading(part: $0.key, watts: $0.value) } + smc
-        if !chip.isEmpty, let t = smc.first(where: { $0.part == total }) {
-            all.append(PowerReading(part: rest, watts: max(0, t.watts - chip.values.reduce(0, +))))
+        if !chip.isEmpty, let i = all.firstIndex(where: { $0.part == total }) {
+            // When a load starts, the SMC total lags 1 to 2 s behind the chip, and was 5 W while the CPU used 15 W.
+            // The total is at least the sum of the parts.
+            let chipSum = chip.values.reduce(0, +)
+            all[i] = PowerReading(part: total, watts: max(all[i].watts, chipSum))
+            all.append(PowerReading(part: rest, watts: all[i].watts - chipSum))
         }
         return parts.compactMap { p in all.first { $0.part == p } }
     }

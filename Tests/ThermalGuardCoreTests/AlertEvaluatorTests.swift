@@ -270,9 +270,15 @@ final class PowerTests: XCTestCase {
                                    smc: [PowerReading(part: PowerMeter.total, watts: 10)])
         XCTAssertEqual(r.map(\.part), ["CPU", "GPU", "Memory", "Neural Engine", PowerMeter.rest, PowerMeter.total])
         XCTAssertEqual(r.first { $0.part == PowerMeter.rest }?.watts, 5.5)
-        // The chip parts are averages, so they can add up to more than the total for a moment.
-        let over = PowerMeter.combine(chip: ["CPU": 12], smc: [PowerReading(part: PowerMeter.total, watts: 10)])
+        // The SMC total lags behind the chip, so the parts can add up to more than it for a moment. Then the total
+        // is the sum of the parts.
+        let over = PowerMeter.combine(chip: ["CPU": 12, "GPU": 3], smc: [PowerReading(part: PowerMeter.total, watts: 5)])
         XCTAssertEqual(over.first { $0.part == PowerMeter.rest }?.watts, 0)
+        XCTAssertEqual(over.first { $0.part == PowerMeter.total }?.watts, 15)
+        // With the rest from the median, the total is the sum of the parts.
+        let smoothed = PowerMeter.withRest(r, rest: 4)
+        XCTAssertEqual(smoothed.first { $0.part == PowerMeter.rest }?.watts, 4)
+        XCTAssertEqual(smoothed.first { $0.part == PowerMeter.total }?.watts, 8.5)
         // A spike of one reading does not show.
         XCTAssertEqual(PowerMeter.median([7.0, 21.4, 6.9]), 7.0)
         XCTAssertEqual(PowerMeter.median([4.0, 6.0]), 5.0)
