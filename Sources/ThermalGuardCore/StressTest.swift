@@ -7,20 +7,29 @@ import Vision
 /// power of each part. The app stops the test early when the CPU gets hot.
 public final class StressTest: @unchecked Sendable {
     public enum Step: String, Sendable {
+        /// No load. The search for the Neural Engine's sensors reads them in this step while the Neural Engine is off.
+        case idle = "Idle"
         case cpu = "CPU", gpu = "GPU", neuralEngine = "Neural Engine", all = "All together"
     }
 
-    /// Intel Macs have no Neural Engine, so they skip that step.
+    /// The steps of the stress test. Intel Macs have no Neural Engine, so they skip that step.
     public static let steps: [Step] = SMCReader.isAppleSilicon ? [.cpu, .gpu, .neuralEngine, .all] : [.cpu, .gpu, .all]
 
+    public let steps: [Step]
     public let stepSeconds: TimeInterval
-    public var seconds: TimeInterval { Double(Self.steps.count) * stepSeconds }
+    public var seconds: TimeInterval { steps.map(seconds(of:)).reduce(0, +) }
 
     private let lock = NSLock()
     private var cancelled = false
 
-    public init(stepSeconds: TimeInterval = 8) {
+    public init(steps: [Step] = StressTest.steps, stepSeconds: TimeInterval = 8) {
+        self.steps = steps
         self.stepSeconds = stepSeconds
+    }
+
+    /// An idle step takes half as long as a step with load.
+    public func seconds(of step: Step) -> TimeInterval {
+        step == .idle ? stepSeconds / 2 : stepSeconds
     }
 
     private var isCancelled: Bool { lock.withLock { cancelled } }
@@ -30,10 +39,10 @@ public final class StressTest: @unchecked Sendable {
     public func start(onStep: @escaping @Sendable (Step?) -> Void) {
         lock.withLock { cancelled = false }
         let thread = Thread { [self] in
-            for step in Self.steps where !isCancelled {
+            for step in steps where !isCancelled {
                 DispatchQueue.main.async { onStep(step) }
                 let load = Load(step)
-                let end = Date().addingTimeInterval(stepSeconds)
+                let end = Date().addingTimeInterval(seconds(of: step))
                 while Date() < end, !isCancelled { Thread.sleep(forTimeInterval: 0.05) }
                 load.stop()
             }

@@ -4,9 +4,9 @@ import Foundation
 /// the stress test. No published table names these sensors. macOS switches the Neural Engine off while no app uses it,
 /// and its sensors then give values that are not temperatures: on an M2 Pro, `Ta0V` and `Ta0W` give 0 and 9.5. So a
 /// key counts when it gives a temperature in every reading late in the Neural Engine step, and an "off" value, below
-/// 15 °C, in every reading of the CPU and GPU steps. Values such as 256, which `TCMz` gives now and then, are neither.
+/// 15 °C, in every reading of the idle, CPU and GPU steps. The stress test and the "Find sensor" button both use it. Values such as 256, which `TCMz` gives now and then, are neither.
 public struct NeuralEngineFinder: Sendable {
-    /// Readings during the CPU and GPU steps.
+    /// Readings during the idle, CPU and GPU steps.
     public private(set) var otherReadings: [[String: Double]] = []
     /// Readings from `startSeconds` into the Neural Engine step on.
     public private(set) var neuralReadings: [[String: Double]] = []
@@ -26,7 +26,7 @@ public struct NeuralEngineFinder: Sendable {
     public mutating func add(_ temperatures: [String: Double], step: StressTest.Step, secondsIntoStep: Double,
                              neuralWatts: Double?) {
         switch step {
-        case .cpu, .gpu:
+        case .idle, .cpu, .gpu:
             otherReadings.append(temperatures)
         case .neuralEngine where secondsIntoStep >= Self.startSeconds:
             neuralReadings.append(temperatures)

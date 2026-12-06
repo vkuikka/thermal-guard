@@ -233,6 +233,17 @@ final class NeuralEngineFinderTests: XCTestCase {
         XCTAssertEqual(f.keys(), ["Ta0V", "Ta0W"])
     }
 
+    /// The "Find sensor" button reads the keys while idle instead of under CPU and GPU load.
+    func testUsesIdleReadings() {
+        var f = NeuralEngineFinder()
+        f.add(["Ta0V": 0, "Ta0W": 9.5, "Tp01": 40], step: .idle, secondsIntoStep: 0.5, neuralWatts: 0)
+        f.add(["Ta0V": 0, "Ta0W": 9.5, "Tp01": 41], step: .idle, secondsIntoStep: 2.5, neuralWatts: 0)
+        f.add(["Ta0V": 36, "Ta0W": 39, "Tp01": 44], step: .neuralEngine, secondsIntoStep: 3.5, neuralWatts: 1.7)
+        f.add(["Ta0V": 38, "Ta0W": 41, "Tp01": 45], step: .neuralEngine, secondsIntoStep: 5.5, neuralWatts: 1.8)
+        XCTAssertEqual(f.otherReadings.count, 2)
+        XCTAssertEqual(f.keys(), ["Ta0V", "Ta0W"])
+    }
+
     func testCannotTellWhenTheNeuralEngineDidNotRun() {
         XCTAssertNil(m2ProFinder(neuralWatts: 0.05).keys())
     }
@@ -271,6 +282,21 @@ final class StressTestTests: XCTestCase {
         }
         wait(for: [done], timeout: 20)
         XCTAssertEqual(steps.all, StressTest.steps.map { Optional($0) } + [nil])
+    }
+
+    /// The search for the Neural Engine's sensors: an idle step of half the time, then the Neural Engine.
+    func testRunsTheStepsOfTheSensorSearch() {
+        let search = StressTest(steps: [.idle, .neuralEngine], stepSeconds: 0.4)
+        XCTAssertEqual(search.seconds, 0.6, accuracy: 0.001)
+        XCTAssertEqual(StressTest(steps: [.idle, .neuralEngine]).seconds, 12)
+        let done = expectation(description: "end")
+        let steps = Steps()
+        search.start { step in
+            steps.add(step)
+            if step == nil { done.fulfill() }
+        }
+        wait(for: [done], timeout: 20)
+        XCTAssertEqual(steps.all, [.idle, .neuralEngine, nil])
     }
 
     func testStopEndsTheTest() {

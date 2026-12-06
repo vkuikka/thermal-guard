@@ -323,11 +323,16 @@ public enum SMCReader {
         set { foundLock.withLock { found = newValue } }
     }
 
+    /// With this on, the app does not use the Neural Engine keys that it knows from the chip name, as on a chip that
+    /// no table covers. For testing the "Find sensor" button on an M2.
+    nonisolated(unsafe) public static var ignoresChipNeuralKeys = false
+
     /// The keys of a sensor group on this Mac.
     public static func keys(ofGroup group: String) -> [String] {
         if group == "Neural" {
             let f = foundNeuralKeys
             if !f.isEmpty { return f }
+            if ignoresChipNeuralKeys { return [] }
         }
         return groupKeys[group] ?? []
     }

@@ -421,17 +421,11 @@ struct ContentView: View {
             GroupBox {
                 VStack(alignment: .leading, spacing: 8) {
                     sensorRows(["TCGC", "GPU", "TM0P", "Memory"], byKey)
-                    // macOS turns the Neural Engine off while no app uses it. Its sensors then give no temperature.
-                    if appleSilicon, SMCReader.hasGroup("Neural") {
+                    if appleSilicon {
                         if byKey["Neural"] != nil {
                             sensorRows(["Neural"], byKey)
                         } else {
-                            HStack(spacing: 8) {
-                                Image(systemName: "brain").foregroundStyle(.secondary).frame(width: 20)
-                                Text("Neural Engine")
-                                Spacer(minLength: 8)
-                                Text("Off").foregroundStyle(.secondary)
-                            }
+                            neuralEngineRow
                         }
                     }
                     sensorRows(["TPCD", "TH0a", "TW0P", "TCHP"], byKey)
@@ -448,6 +442,34 @@ struct ContentView: View {
                         InfoButton(text: "Apple does not say what each sensor measures. These names are from tables that other people made, and they were not checked on a Mac like this one.")
                     }
                 }
+            }
+        }
+    }
+
+    /// The Neural Engine row without a temperature. macOS turns the Neural Engine off while no app uses it, and its
+    /// sensors then give no temperature: the row says "Off". On a chip where the app knows no Neural Engine keys, the
+    /// row has a button that finds them.
+    private var neuralEngineRow: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "brain").foregroundStyle(.secondary).frame(width: 20)
+            Text("Neural Engine")
+            Spacer(minLength: 8)
+            if SMCReader.hasGroup("Neural") {
+                Text("Off").foregroundStyle(.secondary)
+            } else if let ends = monitor.sensorSearchEnds {
+                TimelineView(.periodic(from: .now, by: 1)) { context in
+                    Text("Finding, \(max(0, Int(ends.timeIntervalSince(context.date).rounded(.up)))) s")
+                        .foregroundStyle(.secondary)
+                        .monospacedDigit()
+                }
+            } else {
+                if monitor.sensorSearchFailed {
+                    Text("Not found").foregroundStyle(.secondary)
+                }
+                Button("Find sensor") { monitor.findNeuralEngineSensors() }
+                    .controlSize(.small)
+                    .disabled(monitor.stressStep != nil || Demo.isOn)
+                    .help("Runs the Neural Engine for \(Int(monitor.sensorSearch.seconds)) s to find its temperature sensor")
             }
         }
     }
@@ -472,7 +494,7 @@ struct ContentView: View {
                         } else {
                             Button("Stress test") { monitor.startStressTest() }
                                 .controlSize(.small)
-                                .disabled(Demo.isOn)
+                                .disabled(Demo.isOn || monitor.sensorSearchEnds != nil)
                                 .help("Runs the chip at full load for \(Int(monitor.stressTest.seconds)) s to find the highest power")
                             Button("Reset") { monitor.resetPowerPeaks() }
                                 .controlSize(.small)
