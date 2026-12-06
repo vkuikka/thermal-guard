@@ -74,11 +74,13 @@ public struct Snapshot: Equatable, Sendable {
     public var cpuGHz: Double? { speed?.ghz }
     /// Power of each part. Empty when the app did not read it.
     public let power: [PowerReading]
+    /// Nil on a Mac without a battery, and when the app did not read it.
+    public let battery: BatteryReading?
     /// Speed limit that macOS sets, in percent. 100 means no limit.
     public let macOSSpeedLimit: Int?
 
     public init(date: Date, cpuCelsius: Double?, sensors: [Sensor], fans: [Fan], pressure: ThermalPressure,
-                speed: SpeedReading?, power: [PowerReading] = [], macOSSpeedLimit: Int?) {
+                speed: SpeedReading?, power: [PowerReading] = [], battery: BatteryReading? = nil, macOSSpeedLimit: Int?) {
         self.date = date
         self.cpuCelsius = cpuCelsius
         self.sensors = sensors
@@ -86,6 +88,7 @@ public struct Snapshot: Equatable, Sendable {
         self.pressure = pressure
         self.speed = speed
         self.power = power
+        self.battery = battery
         self.macOSSpeedLimit = macOSSpeedLimit
     }
 }
@@ -365,7 +368,7 @@ public enum SMCReader {
     }
 
     /// With `allSensors` false, only the CPU sensor is read. The alerts need only that one.
-    /// With `measureSpeed` false, the speed and the power are not read. With `fans` given, the fans are not read and the
+    /// With `measureSpeed` false, the speed, the power and the battery are not read. With `fans` given, the fans are not read and the
     /// snapshot uses those.
     public static func snapshot(now: Date = Date(), allSensors: Bool = true, measureSpeed: Bool = true,
                                 fans knownFans: [Fan]? = nil) -> Snapshot {
@@ -378,8 +381,10 @@ public enum SMCReader {
         let cpu = sensors.first { $0.key == cpuKey }?.celsius
             ?? sensors.filter { $0.key.hasPrefix("TC") && $0.key.hasSuffix("C") }.map(\.celsius).max()
             ?? sensors.first { $0.key == "TC0P" }?.celsius
+        if !measureSpeed { PowerMeter.sampleSMC() }
         return Snapshot(date: now, cpuCelsius: cpu, sensors: sensors, fans: knownFans ?? fans(), pressure: .current(),
                         speed: measureSpeed ? CPUSpeed.measure(now: now) : nil,
-                        power: measureSpeed ? PowerMeter.read() : [], macOSSpeedLimit: CPUSpeed.macOSLimit())
+                        power: measureSpeed ? PowerMeter.read() : [], battery: measureSpeed ? BatteryMeter.read() : nil,
+                        macOSSpeedLimit: CPUSpeed.macOSLimit())
     }
 }

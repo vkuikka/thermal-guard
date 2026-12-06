@@ -53,14 +53,15 @@ enum Demo {
         // The CPU power rises with the temperature, from about 3 W at 55°C to 28 W at 90°C.
         let cpuWatts = max(1.5, 3 + (cpu - 55) * 0.7)
         let power = [PowerReading(part: "CPU", watts: cpuWatts), PowerReading(part: "GPU", watts: 1.2 + cpuWatts * 0.1),
-                     PowerReading(part: "Whole Mac", watts: 9 + cpuWatts * 1.2)]
+                     PowerReading(part: PowerMeter.total, watts: 9 + cpuWatts * 1.2)]
+        let battery = BatteryReading(percent: 82, wattHours: 57, onBattery: true, charging: false, macOSMinutesLeft: 312)
         return Snapshot(date: now, cpuCelsius: cpu, sensors: sensors, fans: fans, pressure: .nominal,
-                        speed: nil, power: power, macOSSpeedLimit: nil)
+                        speed: nil, power: power, battery: battery, macOSSpeedLimit: nil)
     }
 
     static let powerPeaks: PowerPeaks = {
         var p = PowerPeaks()
-        p.add([PowerReading(part: "CPU", watts: 31), PowerReading(part: "GPU", watts: 6), PowerReading(part: "Whole Mac", watts: 48)])
+        p.add([PowerReading(part: "CPU", watts: 31), PowerReading(part: "GPU", watts: 6), PowerReading(part: PowerMeter.total, watts: 48)])
         return p
     }()
 

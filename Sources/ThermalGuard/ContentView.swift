@@ -169,6 +169,8 @@ struct ContentView: View {
                 }
             case .sensors:
                 page { sensorGrid }
+            case .power:
+                page { powerPage }
             case .apps:
                 page {
                     HStack {
@@ -416,18 +418,6 @@ struct ContentView: View {
                 }
                 .padding(4)
             } label: { Label("CPU", systemImage: "cpu") }
-            if !monitor.power.isEmpty {
-                GroupBox { powerRows.padding(4) } label: {
-                    HStack(spacing: 6) {
-                        Label("Power", systemImage: "bolt")
-                        InfoButton(text: powerInfo)
-                        Spacer()
-                        Button("Reset") { monitor.resetPowerPeaks() }
-                            .controlSize(.small)
-                            .help("Forget the highest power values")
-                    }
-                }
-            }
             GroupBox {
                 VStack(alignment: .leading, spacing: 8) {
                     sensorRows(["TCGC", "GPU", "TM0P", "Memory"], byKey)
@@ -462,20 +452,86 @@ struct ContentView: View {
         }
     }
 
+    /// The power of each part, the stress test and the battery time.
+    @ViewBuilder private var powerPage: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            if !monitor.power.isEmpty {
+                GroupBox {
+                    VStack(alignment: .leading, spacing: 10) {
+                        stressStatus
+                        powerRows
+                    }
+                    .padding(4)
+                } label: {
+                    HStack(spacing: 6) {
+                        Label("Power", systemImage: "bolt")
+                        InfoButton(text: powerInfo)
+                        Spacer()
+                        if monitor.stressStep != nil {
+                            Button("Stop") { monitor.stopStressTest() }.controlSize(.small)
+                        } else {
+                            Button("Stress test") { monitor.startStressTest() }
+                                .controlSize(.small)
+                                .disabled(Demo.isOn)
+                                .help("Runs the chip at full load for \(Int(monitor.stressTest.seconds)) s to find the highest power")
+                            Button("Reset") { monitor.resetPowerPeaks() }
+                                .controlSize(.small)
+                                .help("Forget the highest power values")
+                        }
+                    }
+                }
+            }
+            if let battery = monitor.battery {
+                GroupBox { batteryRows(battery).padding(4) } label: {
+                    HStack(spacing: 6) {
+                        Label("Battery time", systemImage: "battery.75percent")
+                        InfoButton(text: batteryInfo(battery))
+                    }
+                }
+            }
+            if monitor.power.isEmpty && monitor.battery == nil {
+                Text("This Mac gives no power readings.").foregroundStyle(.secondary)
+            }
+        }
+    }
+
     private static let powerSymbols: [String: String] = [
-        "CPU": "cpu", "GPU": "display", "Memory": "memorychip", "Neural Engine": "brain", "Whole Mac": "laptopcomputer",
+        "CPU": "cpu", "GPU": "display", "Memory": "memorychip", "Neural Engine": "brain",
+        PowerMeter.rest: "laptopcomputer", PowerMeter.total: "bolt",
     ]
 
+    /// While the stress test runs, its step and the seconds left. After a test that stopped early, the reason.
+    @ViewBuilder private var stressStatus: some View {
+        if let step = monitor.stressStep, let ends = monitor.stressStepEnds {
+            let number = (StressTest.steps.firstIndex(of: step) ?? 0) + 1
+            TimelineView(.periodic(from: .now, by: 1)) { context in
+                let left = max(0, Int(ends.timeIntervalSince(context.date).rounded(.up)))
+                Text("Stress test, step \(number) of \(StressTest.steps.count): \(step.rawValue), \(left) s left")
+                    .font(.callout).foregroundStyle(.orange)
+            }
+        } else if let reason = monitor.stressStopReason {
+            Text(reason).font(.callout).foregroundStyle(.orange)
+        } else if !monitor.stressTestDone, !Demo.isOn {
+            Text("Run the stress test to find the highest power of each part.").font(.callout).foregroundStyle(.secondary)
+        }
+        if ProcessInfo.processInfo.isLowPowerModeEnabled {
+            Text("Low Power Mode is on. It lowers the highest power.").font(.callout).foregroundStyle(.secondary)
+        }
+    }
+
     /// One row for each part: the power in watts and a bar that is full at the highest power the app has seen.
+    /// A line is above the total.
     private var powerRows: some View {
         VStack(alignment: .leading, spacing: 8) {
             ForEach(monitor.power) { r in
+                if r.part == PowerMeter.total { Divider() }
                 HStack(spacing: 8) {
                     Image(systemName: Self.powerSymbols[r.part] ?? "bolt").foregroundStyle(.secondary).frame(width: 20)
-                    Text(r.part).lineLimit(1)
+                    Text(r.part).lineLimit(1).fontWeight(r.part == PowerMeter.total ? .semibold : .regular)
                     Spacer(minLength: 8)
                     LevelBar(fraction: monitor.powerPeaks.percent(r) / 100, color: .accentColor).frame(width: 80)
                     Text(formatWatts(r.watts)).monospacedDigit().frame(width: 56, alignment: .trailing)
+                        .fontWeight(r.part == PowerMeter.total ? .semibold : .regular)
                 }
                 .help("Highest: \(formatWatts(monitor.powerPeaks.watts[r.part] ?? r.watts))")
             }
@@ -486,11 +542,47 @@ struct ContentView: View {
     private var powerInfo: String {
         var text = "Power on average over the last 2 s while this window is open, and over 10 s while it is closed."
         text += " A bar is full at the highest power that the app has seen for that part on this Mac. Reset forgets these values."
+        text += " The stress test runs the \(StressTest.steps.map(\.rawValue).filter { $0 != StressTest.Step.all.rawValue }.joined(separator: ", ")) at full load, one after another and then together, for \(Int(monitor.stressTest.seconds)) s. It stops early when the CPU reaches the warning temperature or macOS raises the heat level."
         let peaks = monitor.power.compactMap { r in monitor.powerPeaks.watts[r.part].map { "\(r.part) \(formatWatts($0))" } }
         if !peaks.isEmpty { text += "\nHighest: " + peaks.joined(separator: ", ") + "." }
         if SMCReader.isAppleSilicon {
-            text += "\nThe chip counts the energy of the CPU, GPU, memory and Neural Engine. The SMC gives the power of the whole Mac. It does not count the power that charges the battery."
+            text += "\nThe chip counts the energy of the CPU, GPU, memory and Neural Engine. The SMC gives the total power of the Mac. It does not count the power that charges the battery. \(PowerMeter.rest) is the total minus the parts above it."
         }
+        return text
+    }
+
+    private func batteryRows(_ b: BatteryReading) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            batteryRow("battery.75percent", "Energy left", "\(Int(b.wattHours.rounded())) Wh, \(b.percent)%")
+            if let w = monitor.averageUseWatts, let h = b.hours(at: w) {
+                batteryRow("gauge.with.dots.needle.33percent", "At the current use, \(formatWatts(w))", formatHours(h))
+            }
+            if let peak = monitor.powerPeaks.watts[PowerMeter.total], let h = b.hours(at: peak) {
+                batteryRow("flame", "At the highest power, \(formatWatts(peak))", formatHours(h))
+            }
+            if let m = b.macOSMinutesLeft {
+                batteryRow("clock", "macOS estimate", formatHours(Double(m) / 60))
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func batteryRow(_ symbol: String, _ label: String, _ value: String) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: symbol).foregroundStyle(.secondary).frame(width: 20)
+            Text(label).lineLimit(1)
+            Spacer(minLength: 8)
+            Text(value).monospacedDigit()
+        }
+    }
+
+    private func batteryInfo(_ b: BatteryReading) -> String {
+        var text = "How long the battery lasts: the energy left divided by the total power of the Mac."
+        text += " The current use is the average of the last 2 minutes."
+        if !b.onBattery { text += " On the power adapter the times are for when you unplug the Mac now." }
+        text += " The highest power is the highest total that the app has seen. The stress test finds it."
+        text += " The battery gives 3 to 5% more than the total, so it runs out a little sooner."
+        if b.onBattery { text += " macOS makes its own estimate from a longer time." }
         return text
     }
 

@@ -16,30 +16,78 @@ public struct PowerReading: Equatable, Sendable, Identifiable {
 
 /// Reads the power. On Apple silicon the chip counts the energy that the CPU, the GPU, the memory and the Neural
 /// Engine use (IOReport, group "Energy Model"), and the app divides it by the time since the reading before. The SMC
-/// gives the power of the whole Mac ("PSTR") and on Intel the power of the CPU and the GPU.
+/// gives the total power of the Mac ("PSTR") and on Intel the power of the CPU and the GPU.
 public enum PowerMeter {
-    public static let parts = ["CPU", "GPU", "Memory", "Neural Engine", "Whole Mac"]
+    public static let total = "Total"
+    /// The total minus the parts that the chip counts: everything else in the Mac.
+    public static let rest = "Rest of the Mac"
+    /// Display order.
+    public static let parts = chipParts + [rest, total]
+    /// The parts in the order of the ENERGY_ constants in cpu_speed.h.
+    static let chipParts = ["CPU", "GPU", "Memory", "Neural Engine"]
 
     /// SMC keys with power in watts, by part. "PCPC" and "PCPG" are Intel only. Stats and iStat Menus read these.
-    static let smcKeys: [(key: String, part: String)] = [("PCPC", "CPU"), ("PCPG", "GPU"), ("PSTR", "Whole Mac")]
+    static let smcKeys: [(key: String, part: String)] = [("PCPC", "CPU"), ("PCPG", "GPU"), ("PSTR", total)]
 
     private static let lock = NSLock()
     private static var lastRead: TimeInterval = 0
     private static var lastWatts: [String: Double] = [:]
+    /// The SMC keys that this Mac has. Read once, so the app does not ask for missing keys on each tick.
+    private static let presentKeys = smcKeys.filter { SMCReader.double($0.key) != nil }
+    /// The SMC readings since the last `read()`, added up by part.
+    private static var smcSums: [String: (watts: Double, count: Int)] = [:]
     private static let counts: Bool = {
         guard SMCReader.isAppleSilicon, energy_open() != 0 else { return false }
         lastRead = ProcessInfo.processInfo.systemUptime
         return true
     }()
 
+    /// Reads the SMC power keys and adds them to the average since the last `read()`. The SMC gives the power at one
+    /// moment, and the chip counts energy over the whole time. The app calls this on each tick, every 2 s, so the
+    /// total is an average over about the same time as the chip parts. Call it from the queue that reads the SMC.
+    public static func sampleSMC() {
+        let readings = presentKeys.compactMap { k -> (String, Double)? in
+            guard let w = SMCReader.double(k.key), w >= 0, w < 1000 else { return nil }
+            return (k.part, w)
+        }
+        lock.withLock {
+            for (part, w) in readings {
+                let s = smcSums[part] ?? (0, 0)
+                smcSums[part] = (s.watts + w, s.count + 1)
+            }
+        }
+    }
+
     /// Reads all parts. A part without a reading is not in the list. Call it from the queue that reads the SMC.
     public static func read() -> [PowerReading] {
+        sampleSMC()
         let chip = chipWatts()
-        let smc = smcKeys.compactMap { k -> PowerReading? in
-            guard chip[k.part] == nil, let w = SMCReader.double(k.key), w >= 0, w < 1000 else { return nil }
-            return PowerReading(part: k.part, watts: w)
+        let smc: [PowerReading] = lock.withLock {
+            defer { smcSums = [:] }
+            return smcSums.compactMap { part, s in
+                chip[part] == nil && s.count > 0 ? PowerReading(part: part, watts: s.watts / Double(s.count)) : nil
+            }
         }
-        let all = chip.map { PowerReading(part: $0.key, watts: $0.value) } + smc
+        return combine(chip: chip, smc: smc)
+    }
+
+    /// The middle value. The app shows the rest of the Mac as the median of its last three readings: when the load
+    /// changes, one reading of the rest is off by up to 20 W, because the SMC total lags about a second behind the
+    /// chip. The real rest changes slowly.
+    public static func median(_ values: [Double]) -> Double? {
+        guard !values.isEmpty else { return nil }
+        let s = values.sorted()
+        return s.count % 2 == 1 ? s[s.count / 2] : (s[s.count / 2 - 1] + s[s.count / 2]) / 2
+    }
+
+    /// Puts the readings in display order. With chip readings and a total, adds the rest of the Mac. The SMC lags
+    /// about a second behind the chip, so the rest can come out below 0 for a moment when the load changes. Then it
+    /// is 0.
+    static func combine(chip: [String: Double], smc: [PowerReading]) -> [PowerReading] {
+        var all = chip.map { PowerReading(part: $0.key, watts: $0.value) } + smc
+        if !chip.isEmpty, let t = smc.first(where: { $0.part == total }) {
+            all.append(PowerReading(part: rest, watts: max(0, t.watts - chip.values.reduce(0, +))))
+        }
         return parts.compactMap { p in all.first { $0.part == p } }
     }
 
@@ -56,7 +104,7 @@ public enum PowerMeter {
         guard energy_read(&joules) == 0 else { return [:] }
         lastRead = now
         lastWatts = [:]
-        for (i, j) in joules.enumerated() where j >= 0 { lastWatts[parts[i]] = j / seconds }
+        for (i, j) in joules.enumerated() where j >= 0 { lastWatts[chipParts[i]] = j / seconds }
         return lastWatts
     }
 }

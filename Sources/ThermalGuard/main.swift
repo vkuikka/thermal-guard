@@ -49,6 +49,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if a.contains("--test-alert") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 2) { self.monitor.testAlert() }
         }
+        // `ThermalGuard --stress-test` starts the stress test 3 s after launch. Used to record it.
+        if a.contains("--stress-test") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3) { self.monitor.startStressTest() }
+        }
     }
 
     func applicationShouldHandleReopen(_ app: NSApplication, hasVisibleWindows: Bool) -> Bool {

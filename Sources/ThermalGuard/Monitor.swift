@@ -4,7 +4,7 @@ import ThermalGuardCore
 
 /// Lists the tabs of the popover. Data that only one tab shows is read only while that tab is open.
 enum WindowTab: String, CaseIterable, Identifiable {
-    case status = "Status", sensors = "Sensors", apps = "Apps", settings = "Settings"
+    case status = "Status", sensors = "Sensors", power = "Power", apps = "Apps", settings = "Settings"
     var id: String { rawValue }
 
 }
@@ -158,8 +158,25 @@ final class Monitor: ObservableObject {
     @Published private(set) var speedFromEfficiencyCores = false
     /// The last power reading. The app reads the power together with the speed.
     @Published private(set) var power: [PowerReading] = []
+    /// The last three readings of the rest of the Mac, before the median.
+    private var recentRest: [Double] = []
     /// The highest power of each part that the app has seen. Saved between launches.
     @Published private(set) var powerPeaks: PowerPeaks
+    /// The last battery reading. Nil on a Mac without a battery.
+    @Published private(set) var battery: BatteryReading?
+    /// The total power of the Mac in the last 2 minutes.
+    private var recentUse: [(date: Date, watts: Double)] = []
+    /// The average of `recentUse`.
+    @Published private(set) var averageUseWatts: Double?
+
+    let stressTest = StressTest()
+    /// The step of the stress test that runs now. Nil when no test runs.
+    @Published private(set) var stressStep: StressTest.Step?
+    @Published private(set) var stressStepEnds: Date?
+    /// Why the last stress test ended early, or nil.
+    @Published private(set) var stressStopReason: String?
+    /// True after the first stress test on this Mac.
+    @Published private(set) var stressTestDone = UserDefaults.standard.bool(forKey: "stressTestDone")
     /// Normal top speed, learned from readings while the CPU is cool. Intel only.
     @Published private(set) var speedReference: SpeedReference
     /// The speed that counts as 100%. On Intel, the CPU's top turbo speed until the app has learned the normal top
@@ -248,7 +265,7 @@ final class Monitor: ObservableObject {
         // On Intel the speed test keeps a core busy for about 11 ms, and the fans take about 4 ms. While the
         // popover is closed, they are read every 10 s. The temperature is read every 2 s. On Apple silicon a speed
         // reading covers all the time since the reading before, so the 10 s do not miss a speed.
-        let full = visible || tickCount % 5 == 0
+        let full = visible || tickCount % 5 == 0 || stressStep != nil
         let knownFans = full ? nil : snapshot.fans
         Self.readQueue.async {
             let s = SMCReader.snapshot(allSensors: all, measureSpeed: full, fans: knownFans)
@@ -286,8 +303,26 @@ final class Monitor: ObservableObject {
             speedFromEfficiencyCores = shown.efficiency
         }
         if !snapshot.power.isEmpty {
-            power = snapshot.power
+            var readings = snapshot.power
+            if let i = readings.firstIndex(where: { $0.part == PowerMeter.rest }) {
+                recentRest = Array((recentRest + [readings[i].watts]).suffix(3))
+                readings[i] = PowerReading(part: PowerMeter.rest, watts: PowerMeter.median(recentRest) ?? readings[i].watts)
+            }
+            power = readings
             if !Demo.isOn, powerPeaks.add(power) { savePowerPeaks() }
+        }
+        if let b = snapshot.battery { battery = b }
+        if let total = snapshot.power.first(where: { $0.part == PowerMeter.total })?.watts {
+            recentUse.append((now, total))
+            recentUse.removeAll { now.timeIntervalSince($0.date) > 120 }
+            averageUseWatts = recentUse.map(\.watts).reduce(0, +) / Double(recentUse.count)
+        }
+        if stressStep != nil, let cpu {
+            if cpu >= settings.warningCelsius {
+                stopStressTest(reason: "Stopped at \(formatTemp(cpu)), the warning temperature.")
+            } else if snapshot.pressure >= .moderate {
+                stopStressTest(reason: "Stopped because macOS raised the heat level to \(snapshot.pressure.label).")
+            }
         }
         if let cpu {
             history.append(Sample(date: now, cpu: cpu, speedPercent: cpuSpeedPercent, efficiencyOnly: speedFromEfficiencyCores))
@@ -326,6 +361,29 @@ final class Monitor: ObservableObject {
         if let data = try? JSONEncoder().encode(powerPeaks) { UserDefaults.standard.set(data, forKey: "powerPeaks") }
     }
 
+    func startStressTest() {
+        guard stressStep == nil, !Demo.isOn else { return }
+        stressStopReason = nil
+        stressTest.start { [weak self] step in
+            MainActor.assumeIsolated { self?.stressStepChanged(step) }
+        }
+    }
+
+    func stopStressTest(reason: String? = nil) {
+        guard stressStep != nil else { return }
+        stressStopReason = reason
+        stressTest.stop()
+    }
+
+    private func stressStepChanged(_ step: StressTest.Step?) {
+        stressStep = step
+        stressStepEnds = step.map { _ in Date().addingTimeInterval(stressTest.stepSeconds) }
+        if step == nil {
+            stressTestDone = true
+            UserDefaults.standard.set(true, forKey: "stressTestDone")
+        }
+    }
+
     /// Forgets the highest power values. The current power becomes the new highest.
     func resetPowerPeaks() {
         powerPeaks = PowerPeaks()
@@ -357,11 +415,12 @@ final class Monitor: ObservableObject {
         case .sensors:
             if Demo.isOn { return }
             Self.readQueue.async {
-                let s = SMCReader.snapshot(allSensors: true)
+                // The power and the speed are read on each tick. A reading here would take a part of that time.
+                let s = SMCReader.snapshot(allSensors: true, measureSpeed: false)
                 DispatchQueue.main.async { MainActor.assumeIsolated { if self.tab == .sensors { self.snapshot = s } } }
             }
         case .apps: refreshTopApps()
-        case .status, .settings: break
+        case .status, .power, .settings: break
         }
     }
 

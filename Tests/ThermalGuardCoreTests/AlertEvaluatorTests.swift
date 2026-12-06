@@ -139,7 +139,93 @@ final class SpeedShownTests: XCTestCase {
     }
 }
 
+final class BatteryTests: XCTestCase {
+    /// The properties of this M2 Pro on battery.
+    func testReadsAnAppleSiliconBattery() throws {
+        let b = try XCTUnwrap(BatteryMeter.reading([
+            "CurrentCapacity": 70, "MaxCapacity": 100, "AppleRawCurrentCapacity": 5053, "Voltage": 11878,
+            "ExternalConnected": false, "IsCharging": false, "Amperage": -290, "AvgTimeToEmpty": 852,
+        ]))
+        XCTAssertEqual(b.percent, 70)
+        XCTAssertEqual(b.wattHours, 60.02, accuracy: 0.01)
+        XCTAssertTrue(b.onBattery)
+        XCTAssertEqual(b.macOSMinutesLeft, 852)
+        XCTAssertEqual(b.hours(at: 4) ?? 0, 15.0, accuracy: 0.01)
+        XCTAssertNil(b.hours(at: 0))
+    }
+
+    /// Older Intel Macs give the charge in mAh in "CurrentCapacity". On the power adapter there is no estimate.
+    func testReadsAnOlderIntelBattery() throws {
+        let b = try XCTUnwrap(BatteryMeter.reading([
+            "CurrentCapacity": 4000, "MaxCapacity": 5000, "Voltage": 12000, "ExternalConnected": true,
+            "IsCharging": true, "Amperage": 1500, "AvgTimeToEmpty": 65535,
+        ]))
+        XCTAssertEqual(b.percent, 80)
+        XCTAssertEqual(b.wattHours, 48, accuracy: 0.001)
+        XCTAssertFalse(b.onBattery)
+        XCTAssertTrue(b.charging)
+        XCTAssertNil(b.macOSMinutesLeft)
+    }
+
+    func testNoBatteryWithoutTheValues() {
+        XCTAssertNil(BatteryMeter.reading([:]))
+        XCTAssertNil(BatteryMeter.reading(["CurrentCapacity": 70, "MaxCapacity": 100, "Voltage": 11878]))
+    }
+}
+
+final class StressTestTests: XCTestCase {
+    /// With short steps the whole test takes about a second. The app gets each step and then nil.
+    func testRunsTheStepsInOrder() {
+        let test = StressTest(stepSeconds: 0.3)
+        let done = expectation(description: "end")
+        let steps = Steps()
+        test.start { step in
+            steps.add(step)
+            if step == nil { done.fulfill() }
+        }
+        wait(for: [done], timeout: 20)
+        XCTAssertEqual(steps.all, StressTest.steps.map { Optional($0) } + [nil])
+    }
+
+    func testStopEndsTheTest() {
+        let test = StressTest(stepSeconds: 30)
+        let done = expectation(description: "end")
+        let steps = Steps()
+        test.start { step in
+            steps.add(step)
+            if step == nil { done.fulfill() }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { test.stop() }
+        wait(for: [done], timeout: 10)
+        XCTAssertEqual(steps.all, [.cpu, nil])
+    }
+
+    private final class Steps: @unchecked Sendable {
+        private let lock = NSLock()
+        private var list: [StressTest.Step?] = []
+        var all: [StressTest.Step?] { lock.withLock { list } }
+        func add(_ s: StressTest.Step?) { lock.withLock { list.append(s) } }
+    }
+}
+
 final class PowerTests: XCTestCase {
+    func testAddsTheRestOfTheMacInDisplayOrder() {
+        let r = PowerMeter.combine(chip: ["GPU": 1, "CPU": 3, "Memory": 0.5, "Neural Engine": 0],
+                                   smc: [PowerReading(part: PowerMeter.total, watts: 10)])
+        XCTAssertEqual(r.map(\.part), ["CPU", "GPU", "Memory", "Neural Engine", PowerMeter.rest, PowerMeter.total])
+        XCTAssertEqual(r.first { $0.part == PowerMeter.rest }?.watts, 5.5)
+        // The chip parts are averages, so they can add up to more than the total for a moment.
+        let over = PowerMeter.combine(chip: ["CPU": 12], smc: [PowerReading(part: PowerMeter.total, watts: 10)])
+        XCTAssertEqual(over.first { $0.part == PowerMeter.rest }?.watts, 0)
+        // A spike of one reading does not show.
+        XCTAssertEqual(PowerMeter.median([7.0, 21.4, 6.9]), 7.0)
+        XCTAssertEqual(PowerMeter.median([4.0, 6.0]), 5.0)
+        XCTAssertNil(PowerMeter.median([]))
+        // On Intel the SMC gives the CPU and the total, and there is no rest.
+        let intel = PowerMeter.combine(chip: [:], smc: [PowerReading(part: "CPU", watts: 8), PowerReading(part: PowerMeter.total, watts: 20)])
+        XCTAssertEqual(intel.map(\.part), ["CPU", PowerMeter.total])
+    }
+
     func testPeaksKeepTheHighestPowerOfEachPart() {
         var p = PowerPeaks()
         XCTAssertTrue(p.add([PowerReading(part: "CPU", watts: 4), PowerReading(part: "GPU", watts: 1)]))
@@ -170,6 +256,7 @@ final class PowerTests: XCTestCase {
         XCTAssertGreaterThan(busy, idle)
         XCTAssertLessThan(busy, 200)
         XCTAssertEqual(PowerMeter.read().map(\.part).first, "CPU")
+        XCTAssertEqual(PowerMeter.read().map(\.part).last, PowerMeter.total)
     }
 }
 

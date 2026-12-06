@@ -49,13 +49,32 @@ When macOS lowers the speed to cool the Mac, the cores do not use the top steps,
 
 ## Power
 
-The Sensors tab shows the power of the CPU, the GPU, the memory, the Neural Engine and the whole Mac, in watts. The app reads it together with the speed: every 2 s while the popover is open and every 10 s while it is closed. Each value is the average since the reading before.
+The Power tab shows the power of the CPU, the GPU, the memory, the Neural Engine, the rest of the Mac and the total, in watts. The app reads it together with the speed: every 2 s while the popover is open and every 10 s while it is closed. Each value is the average since the reading before. The power is on its own tab because the Sensors tab with it was taller than the 982 pt screen of a 14-inch MacBook Pro, and a page that is taller than the popover is cut at the bottom.
 
 - **Apple silicon:** the chip counts the energy that each part uses, in the IOReport group "Energy Model". The app reads the channels `CPU Energy`, `GPU Energy`, the ones whose names start with `DRAM` (memory) and those that start with `ANE` (Neural Engine). Each channel has its own unit: `CPU Energy` counts millijoules and `GPU Energy` nanojoules. The app divides the energy by the time since the reading before. macmon reads the same channels. The group has about 200 channels, and the app subscribes only to these few.
-- **Whole Mac:** the SMC key `PSTR`. While the Mac charged from a 46 W adapter (`PDTR`), `PSTR` read 6.4 W, so it does not count the power that charges the battery.
+- **Total:** the SMC key `PSTR`, the power of the whole Mac. While the Mac charged from a 46 W adapter (`PDTR`), `PSTR` read 6.4 W, so it does not count the power that charges the battery. On battery, `PSTR` read 4.0 to 5.1 W while the battery gave 4.5 to 4.9 W (`PPBR`), and 15.0 W while it gave 15.5 W, so the battery gives 3 to 5% more than the total. The SMC gives the power at one moment. The app reads `PSTR` on each tick, every 2 s also while the popover is closed, and shows the average since the reading before, so the total covers the same time as the chip parts.
+- **Rest of the Mac:** the total minus the parts that the chip counts. Apple silicon only. `PSTR` follows a change of load about 1 s later than the chip counts, so the rest can come out below 0 for a moment. Then the app shows 0. While the popover is open, each reading has only one `PSTR` sample, so at each step of the stress test one reading of the rest was off by up to 20 W. The app shows the median of the last three readings of the rest, which removes such a reading. The real rest changes slowly: on an M2 Pro about 4 W at idle, 7 W under CPU load and 11 W with everything at full load.
 - **Intel:** the SMC keys `PCPC` (CPU) and `PCPG` (GPU), as in Stats. Not checked on an Intel Mac.
 
 The chip does not tell its maximum power. `AppleCLPC` in the I/O Registry has `~pkg-avg-max-power`, which reads 152 W on an M2 Pro in 16.16 fixed point. That is far above what an M2 Pro uses, so it is not a useful maximum. Each bar is full at the highest power that the app has seen for that part. The app saves these values, and Reset in the Power box forgets them.
+
+### Stress test
+
+The stress test on the Power tab finds the highest power of each part. It has 8 s steps: the CPU, the GPU, the Neural Engine, then all together. Intel Macs have no Neural Engine, so they skip that step. While it runs, the app reads the power every 2 s, also when the popover is closed.
+
+- **CPU:** one thread per core, each computing `sin` in a loop.
+- **GPU:** a Metal compute kernel that the app compiles from source when the step starts, and a copy of 64 MB in each command buffer, so the memory is busy too. Each command buffer takes a few milliseconds, so the screen still updates.
+- **Neural Engine:** four threads with Vision's image classifier (`VNClassifyImageRequest`) on a 512 x 512 image of noise. On an M2 Pro two threads made the Neural Engine use 1.6 W, the CPU 2.3 W and the memory 0.5 W.
+
+On an M2 Pro in Low Power Mode the test found: CPU 12 W, GPU 17 W, memory 1.3 W, Neural Engine 1.7 W, and a total of 38 W when all ran together. The CPU stayed below 65 °C and the macOS heat level stayed Normal. Low Power Mode lowers the top speed, so the highest power is lower in it. The Power tab says so while it is on.
+
+The test stops early when the CPU reaches the warning temperature, or when macOS raises the heat level to Raised. On the Intel MacBook Pro that this app was first written on, WindowServer crashed at Raised and High.
+
+### Battery time
+
+The Battery time box on the Power tab shows how long the battery lasts: the energy left divided by the total power. The battery's own chip ("AppleSmartBattery" in the I/O Registry) gives the charge in mAh (`AppleRawCurrentCapacity`, or `CurrentCapacity` on older Intel Macs) and the voltage, and the app multiplies them. "At the current use" divides by the average total of the last 2 minutes. On the power adapter the time is for when you unplug the Mac. "At the highest power" divides by the highest total that the app has seen. On battery the box also shows macOS's own estimate (`AvgTimeToEmpty`). A Mac without a battery has no box.
+
+The battery's own current (`Amperage` and `InstantAmperage`) is not used: on an M2 Pro it changed only once in 16 s while the load went from 4 to 15 W. `PSTR` followed the load within about 1 s.
 
 ## Alerts
 
@@ -196,6 +215,7 @@ Measure the tab switch times. For each switch it prints the time until the scree
 | `--no-prebuild` | Does not make the pages after launch. |
 | `--preview-curve` | Shows the fan curve chart in every fan mode. |
 | `--demo` | Shows made-up readings, for screenshots. |
+| `--stress-test` | Starts the stress test 3 s after launch. |
 
 ## Screenshots
 
