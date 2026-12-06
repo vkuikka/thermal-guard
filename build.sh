@@ -103,6 +103,11 @@ fi
 
 if [ "$1" = "--install" ]; then
   pkill -x ThermalGuard 2>/dev/null || true
+  # On quit the app sets the fans to Auto. Until it has quit, `open` fails with error -600.
+  for _ in 1 2 3 4 5 6 7 8 9 10; do
+    pgrep -x ThermalGuard > /dev/null || break
+    sleep 0.5
+  done
   mkdir -p ~/Applications
   rm -rf ~/Applications/"Thermal Guard.app"
   cp -R "$APP" ~/Applications/
