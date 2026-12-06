@@ -217,6 +217,7 @@ public let sensorGroups: [(key: String, name: String)] = [
     ("Ecores", "Efficiency cores"),
     ("GPU", "GPU"),
     ("Memory", "Memory"),
+    ("Neural", "Neural Engine"),
     ("Heatsink", "Heatsink"),
 ]
 
@@ -309,6 +310,9 @@ public enum SMCReader {
         var p = keys.filter { $0.hasPrefix("Tp") }
         var e = keys.filter { $0.hasPrefix("Te") }
         var memory: [String] = []
+        // On an M2 Pro, Ta0V and Ta0W read 32 to 45 °C only while the Neural Engine runs, and give "off" values (0
+        // and 9.5) at other times. No published table names them. Not checked on the other M2 chips.
+        let neural = words.contains("M2") ? keys.filter(["Ta0V", "Ta0W"].contains) : []
         if words.contains("M1") {
             let m1E = ["Tp09", "Tp0T"]
             e = keys.filter(m1E.contains)
@@ -318,7 +322,7 @@ public enum SMCReader {
             memory = keys.filter(["Tm0p", "Tm1p", "Tm2p"].contains)
         }
         return ["CPU": p + e, "Pcores": p, "Ecores": e, "GPU": keys.filter { $0.hasPrefix("Tg") },
-                "Memory": memory, "Heatsink": keys.filter { $0.hasPrefix("Th0") }]
+                "Memory": memory, "Neural": neural, "Heatsink": keys.filter { $0.hasPrefix("Th0") }]
     }
 
     /// The name that macOS gives the fastest cores: "Performance" on M1 to M4. Apple calls them "Super" on some later

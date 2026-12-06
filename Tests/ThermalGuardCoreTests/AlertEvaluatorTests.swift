@@ -291,8 +291,9 @@ final class SMCTests: XCTestCase {
 
     /// Some keys of an M2 Pro. The "Tf" keys are not in a group on an M2.
     func testGroupsTheKeysOfAnM2Pro() {
-        let keys = ["Tp01", "Tp1h", "Te04", "Te05", "Tg0f", "Tf04", "Tf06", "TB0T", "Th00", "Th1a"]
+        let keys = ["Tp01", "Tp1h", "Te04", "Te05", "Tg0f", "Tf04", "Tf06", "TB0T", "Th00", "Th1a", "Ta0V", "Ta0W", "Ta0C"]
         let g = SMCReader.groupKeys(keys, chip: "Apple M2 Pro")
+        XCTAssertEqual(g["Neural"], ["Ta0V", "Ta0W"])
         XCTAssertEqual(g["Pcores"], ["Tp01", "Tp1h"])
         XCTAssertEqual(g["Ecores"], ["Te04", "Te05"])
         XCTAssertEqual(g["CPU"], ["Tp01", "Tp1h", "Te04", "Te05"])
@@ -302,7 +303,8 @@ final class SMCTests: XCTestCase {
     }
 
     func testGroupsTheKeysOfOtherChips() {
-        let m1 = SMCReader.groupKeys(["Tp01", "Tp09", "Tp0T", "Tg05", "Tm02", "Tm0p"], chip: "Apple M1 Max")
+        let m1 = SMCReader.groupKeys(["Tp01", "Tp09", "Tp0T", "Tg05", "Tm02", "Tm0p", "Ta0V"], chip: "Apple M1 Max")
+        XCTAssertEqual(m1["Neural"], [])
         XCTAssertEqual(m1["Pcores"], ["Tp01"])
         XCTAssertEqual(m1["Ecores"], ["Tp09", "Tp0T"])
         XCTAssertEqual(m1["Memory"], ["Tm02"])

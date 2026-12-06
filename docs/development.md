@@ -128,6 +128,8 @@ The tests on the M2 Pro:
 
 The tables agree on the prefixes for M1 to M6, with two exceptions. On the M1, `Tp09` and `Tp0T` are on the efficiency cores (Stats and iSMC). Memory keys are only on the M1 and the M4 (Stats and iSMC). On the M5 the `Tm` keys are on cores. On the M5 and M6, `Tp` covers the super cores and some performance cores. Stats lists `Tf` keys for the performance cores and the GPU of the M3. iSMC and smctemp (github.com/narugit/smctemp) use `Tp` and `Tg` there, and iSMC calls the `Tf` keys the chip's fabric. On the M2 Pro, `Tf06`, `Tf16` and `Tf26` read 88 to 97 at idle and are not temperatures. So the app uses `Tp` and `Tg` on the M3.
 
+To look for memory and Neural Engine sensors on the M2 Pro, all 243 temperature keys were logged during 35 s of memory copying in four threads, 35 s of Vision's image classifier on the Neural Engine, and 35 s of CPU work. No key rose more under memory copying than under CPU work. `TMVR`, which iSMC calls the memory voltage regulator, rose less than 1 °C. `Ta0V` and `Ta0W` turned on only with the Neural Engine. `TCMz` jumped to 256 and 260 now and then, so it is not a plain temperature.
+
 The label of the fastest cores is the name that macOS gives them (`hw.perflevel0.name`): "Performance" on M1 to M4.
 
 The speed steps of the cores do not need a list for each chip (see "CPU speed").
@@ -143,6 +145,7 @@ Single keys (`appleSiliconSensors`):
 | `TB0T` | Battery | Asahi, iSMC |
 | `Ts0P` | Palm rest | Intel name. Did not change when writing to the SSD. |
 | `TaLP`, `TaRF` | Airflow left and right | Stats, iSMC |
+| `Ta0V`, `Ta0W` | Neural Engine | Not in any table. On an M2 Pro they read 32 to 45 °C only while Vision's image classifier ran on the Neural Engine, and gave the "off" values 0 and 9.5 at other times, also under CPU load and memory copying. The app uses them only on M2 chips. |
 | `TCHP` | Charger | Asahi ("Charge Regulator Temp"). iSMC calls it a heatpipe. While charging it read 37.5 to 38.9 °C, and 29.6 to 32 °C on battery. |
 | `TPDX` | Power delivery chips | iSMC ("Power Delivery IC Max"). Not checked. |
 | `TaLT`, `TaRT` | Thunderbolt left and right | iSMC. While charging from the left side, `TaLT` rose about 4 °C and `TaRT` about 1 °C. |

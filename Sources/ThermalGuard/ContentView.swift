@@ -428,8 +428,26 @@ struct ContentView: View {
                     }
                 }
             }
-            GroupBox { sensorRows(["TCGC", "GPU", "TM0P", "Memory", "TPCD", "TH0a", "TW0P", "TCHP"], byKey).padding(4) }
-                label: { Label("Chips", systemImage: "memorychip") }
+            GroupBox {
+                VStack(alignment: .leading, spacing: 8) {
+                    sensorRows(["TCGC", "GPU", "TM0P", "Memory"], byKey)
+                    // macOS turns the Neural Engine off while no app uses it. Its sensors then give no temperature.
+                    if appleSilicon, SMCReader.hasGroup("Neural") {
+                        if byKey["Neural"] != nil {
+                            sensorRows(["Neural"], byKey)
+                        } else {
+                            HStack(spacing: 8) {
+                                Image(systemName: "brain").foregroundStyle(.secondary).frame(width: 20)
+                                Text("Neural Engine")
+                                Spacer(minLength: 8)
+                                Text("Off").foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                    sensorRows(["TPCD", "TH0a", "TW0P", "TCHP"], byKey)
+                }
+                .padding(4)
+            } label: { Label("Chips", systemImage: "memorychip") }
             GroupBox { sensorRows(["TB0T", "Ts0P", "TA0V", "TaLP", "TaRF"], byKey).padding(4) }
                 label: { Label("Case", systemImage: "laptopcomputer") }
             let more = ["Heatsink", "TPDX", "TaLT", "TaRT", "TAOL"]
@@ -492,6 +510,7 @@ struct ContentView: View {
         "TaLP": ("Airflow left", "wind"),
         "TaRF": ("Airflow right", "wind"),
         "Memory": ("Memory", "memorychip"),
+        "Neural": ("Neural Engine", "brain"),
         "Heatsink": ("Heatsink", "square.stack.3d.up"),
         "TCHP": ("Charger", "powerplug"),
         "TPDX": ("Power delivery chips", "bolt"),
