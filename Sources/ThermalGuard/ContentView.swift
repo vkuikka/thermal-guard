@@ -381,19 +381,21 @@ struct ContentView: View {
     /// hottest core, and the hottest performance core and efficiency core. The other sensors show a bar.
     @ViewBuilder private var sensorGrid: some View {
         let byKey = Dictionary(monitor.snapshot.sensors.map { ($0.key, $0) }, uniquingKeysWith: { a, _ in a })
+        // The demo readings are from an Intel Mac, also on Apple silicon.
+        let appleSilicon = SMCReader.isAppleSilicon && !Demo.isOn
         // On Apple silicon, a group of cores without a reading is off: macOS turns off idle cores.
-        let cores: [(name: String, celsius: Double?)] = SMCReader.isAppleSilicon
+        let cores: [(name: String, celsius: Double?)] = appleSilicon
             ? [("\(SMCReader.fastestCoreName) cores", "Pcores"), ("Efficiency cores", "Ecores")].filter { SMCReader.hasGroup($0.1) }
                 .map { name, key in (name, byKey[key]?.celsius) }
             : (1...8).compactMap { i in byKey["TC\(i)C"].map { ("Core \(i)", $0.celsius) } }
         VStack(alignment: .leading, spacing: 14) {
             GroupBox {
                 VStack(alignment: .leading, spacing: 10) {
-                    if let cpu = byKey[SMCReader.cpuKey] {
+                    if let cpu = byKey[appleSilicon ? SMCReader.cpuKey : "TCXC"] {
                         HStack(alignment: .firstTextBaseline) {
                             Text(formatTemp(cpu.celsius)).font(.system(size: 30, weight: .semibold)).monospacedDigit()
                                 .foregroundStyle(heatColor(cpu.celsius))
-                            Text(SMCReader.isAppleSilicon ? "hottest core" : "die").foregroundStyle(.secondary)
+                            Text(appleSilicon ? "hottest core" : "die").foregroundStyle(.secondary)
                         }
                     }
                     if !cores.isEmpty {
