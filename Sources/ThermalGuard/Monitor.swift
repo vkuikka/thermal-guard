@@ -146,6 +146,8 @@ final class Monitor: ObservableObject {
     @Published private(set) var speedReference: SpeedReference
     /// The speed that counts as 100%. Before the app has learned it, the CPU's top turbo speed.
     var referenceGHz: Double? { speedReference.ghz ?? CPUSpeed.maxGHz }
+    /// The app shows the CPU speed only where it can measure it, and in demo mode for screenshots.
+    var showsSpeed: Bool { CPUSpeed.canMeasure || Demo.isOn }
 
     var cpu: Double? { simulatedCPU ?? snapshot.cpuCelsius }
 

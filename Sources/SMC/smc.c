@@ -70,7 +70,8 @@ void smc_close(void) {
 }
 
 // Key info (size and type) does not change. The code reads it once per key.
-#define INFO_CACHE_SIZE 128
+// On Apple silicon the app reads about 100 keys.
+#define INFO_CACHE_SIZE 256
 static uint32_t cached_keys[INFO_CACHE_SIZE];
 static SMCKeyInfo cached_info[INFO_CACHE_SIZE];
 static int cached_count = 0;
@@ -148,7 +149,7 @@ bool smc_value_to_double(const SMCValue *v, double *out) {
         *out = ((b[0] << 8) | b[1]) / 4.0; return true;
     }
     if (strcmp(v->type, "flt ") == 0 && v->size == 4) {
-        float f; memcpy(&f, b, 4); *out = f; return true;  // little-endian on Intel
+        float f; memcpy(&f, b, 4); *out = f; return true;  // little-endian on Intel and Apple silicon
     }
     if (strcmp(v->type, "ui8 ") == 0 && v->size == 1) { *out = b[0]; return true; }
     if (strcmp(v->type, "ui16") == 0 && v->size == 2) { *out = (b[0] << 8) | b[1]; return true; }

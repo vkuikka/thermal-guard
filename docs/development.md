@@ -11,7 +11,7 @@ swift test            # tests for the alert rules, fan modes, the fan curve and 
 ## Folders
 
 - `Sources/SMC`: C code that reads and writes SMC keys.
-- `Sources/CPUSpeed`: C code that measures the CPU clock speed and reads the macOS speed limit.
+- `Sources/CPUSpeed`: C code that measures the CPU clock speed and reads the macOS speed limit. The app uses it only on Intel.
 - `Sources/ThermalGuardCore`: sensors, the macOS heat level, the alert rules and the fan curve.
 - `Sources/ThermalGuard`: the app.
 - `Sources/tg-helper`: the root helper for fan speed. The app installs it to `/usr/local/libexec/thermal-guard-helper` with a sudoers rule in `/etc/sudoers.d/thermal-guard`.
@@ -23,7 +23,7 @@ The popover has four tabs. The app makes the page of each tab 2 seconds after la
 
 ## Readings and CPU use
 
-Sensor reads, `ps` and the fan helper are on background queues. They never block the popover. The app reads the CPU temperature every 2 seconds. While the popover is closed, it measures the CPU speed and reads the fans only every 10 seconds. With the popover closed, the app uses less than 0.5% of one core.
+Sensor reads, `ps` and the fan helper are on background queues. They never block the popover. The app reads the CPU temperature every 2 seconds. While the popover is closed, it measures the CPU speed and reads the fans only every 10 seconds. With the popover closed, the app uses less than 0.5% of one core on an i5-1038NG7, and about 0.8% on an M2 Pro.
 
 The Apps tab adds up all processes of an app. For example, Chrome and its helpers count as one app. 100% means that all cores are fully busy. One `ps` reading takes about 200 ms. So the app updates the list only while the Apps tab is open (every 4 seconds). For Python, Node and similar programs, the list shows the script and its folder.
 
@@ -34,6 +34,8 @@ The app measures the clock speed that one CPU core reaches. It uses a short loop
 100% is the top speed that the CPU reaches when its temperature is below 60°C. The app learns this value by itself and saves it. Until then, 100% is the CPU's top turbo speed (3.8 GHz on an i5-1038NG7). On that CPU the learned value is about 3.3 GHz. The CPU reaches 3.8 GHz only when one core is busy, and other apps keep more cores busy. If macOS sets its own speed limit, the app shows that too.
 
 About This Mac shows 2 GHz. That is the base speed. The CPU can keep this speed with all cores busy for a long time.
+
+On Apple silicon the app does not show the CPU speed. There a core needs about 50 ms to reach its top speed: on an M2 Pro in Low Power Mode, the 11 ms loop read from 1.4 to 2.7 GHz while the top speed was 2.7 GHz. A loop that is long enough would use several percent of a core. Two things could help later: the power manager `pmgr` in the I/O Registry has the speeds of the performance cores in `voltage-states5-sram` (3.504 GHz on an M2 Pro), and IOReport has the time that each group of cores spends at each speed.
 
 ## Alerts
 
@@ -74,6 +76,23 @@ sudo rm /usr/local/libexec/thermal-guard-helper /etc/sudoers.d/thermal-guard
 ```
 
 `defaults delete com.vkuikka.thermalguard` removes the settings of the app.
+
+## Apple silicon
+
+The SMC of a Mac with Apple silicon has other temperature keys than an Intel Mac, and they differ between chips. There are many sensors for each part. The app shows the hottest one of each group:
+
+| Sensor | SMC keys |
+|---|---|
+| CPU | all float keys that start with `Tp` or `Te`. On an M2 Pro, `Tp` keys are on the performance cores and `Te` keys on the efficiency cores. |
+| GPU | all float keys that start with `Tg` |
+
+The app lists the SMC keys once, at launch. On an M2 Pro there are about 2200 keys, and this takes about 0.4 s. A core that is off gives 0 or a value below 10 °C, so the app counts only readings from 15 °C. So the CPU temperature is the hottest core that is on. On an idle M2 Pro it changes between about 42 °C, when only the efficiency cores are on, and 50 °C. The alerts and the fan curve use this temperature.
+
+The SSD, battery, Wi-Fi and palm rest have the same keys as on Intel.
+
+The fans have the same keys as on Intel, and the helper writes `F0Md` and `F0Tg` as on Intel. On an M2 Pro, `F0Md` is 3 while macOS controls the fan, and the fans stop at low temperatures. There `tg-helper max` set both fans to about their max speed within 8 s. `tg-helper auto` writes 0, and macOS then sets 3 again by itself.
+
+`swift run tg-probe T` lists all temperature keys with their values. It works on both kinds of Mac.
 
 ## CPU use of the speed reading
 
@@ -139,7 +158,7 @@ The dock icon that shows the temperature while the app is open is drawn by `Dock
 
 `scripts/release.sh` publishes the version in the file `VERSION`. First it checks that all changes are committed and pushed, and that the release does not exist yet. Then it:
 
-1. runs `./build.sh --release`. This signs the app with the Developer ID certificate in the keychain, sends it to Apple for notarization and makes `dist/ThermalGuard-<version>.zip`.
+1. runs `./build.sh --release`. This builds the app with code for Intel and Apple silicon, signs it with the Developer ID certificate in the keychain, sends it to Apple for notarization and makes `dist/ThermalGuard-<version>.zip`.
 2. makes the GitHub release `v<version>` with the zip.
 3. writes `scripts/thermal-guard.rb` with the new version and sha256 to `Casks/thermal-guard.rb` in the tap repo `vkuikka/homebrew-tap`, and pushes it.
 

@@ -60,12 +60,15 @@ final class FanSideTests: XCTestCase {
 }
 
 final class CPUSpeedTests: XCTestCase {
-    func testMeasuresSpeed() {
-        XCTAssertEqual(CPUSpeed.maxGHz, 3.8)  // i5-1038NG7 in this Mac
-        let ghz = CPUSpeed.measureGHz()
-        XCTAssertNotNil(ghz)
-        XCTAssertGreaterThan(ghz!, 0.4)
-        XCTAssertLessThan(ghz!, 4.0)
+    func testMeasuresSpeed() throws {
+        guard CPUSpeed.canMeasure else {
+            XCTAssertNil(CPUSpeed.measureGHz())  // Apple silicon
+            return
+        }
+        XCTAssertEqual(CPUSpeed.maxGHz, 3.8)  // i5-1038NG7 in the Intel Mac
+        let ghz = try XCTUnwrap(CPUSpeed.measureGHz())
+        XCTAssertGreaterThan(ghz, 0.4)
+        XCTAssertLessThan(ghz, 4.0)
         XCTAssertNotNil(CPUSpeed.macOSLimit())
     }
 }
@@ -148,6 +151,16 @@ final class SMCTests: XCTestCase {
         let s = SMCReader.snapshot()
         XCTAssertNotNil(s.cpuCelsius)
         XCTAssertFalse(s.fans.isEmpty)
+        if SMCReader.isAppleSilicon {
+            XCTAssertEqual(s.sensors.filter { ["CPU", "GPU"].contains($0.key) }.count, 2)
+        }
+    }
+
+    /// Readings of the core keys of an M2 Pro. Cores that are off give 0 and values below 10.
+    func testHottestSkipsValuesThatAreNotTemperatures() {
+        XCTAssertEqual(SMCReader.hottest([0, 6.7, 8.425, 4.633, 38.8, 40.76]), 40.76)
+        XCTAssertNil(SMCReader.hottest([0, 6.7, 8.425]))
+        XCTAssertEqual(SMCReader.hottest([52, 130, 200]), 52)
     }
 
     func testFloatEncodingRoundTrip() {

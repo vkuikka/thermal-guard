@@ -5,7 +5,7 @@
 #include <stdbool.h>
 #include <notify.h>  // re-exported for thermal pressure level
 
-// Access to the Apple System Management Controller on Intel Macs.
+// Access to the Apple System Management Controller on Intel Macs and Macs with Apple silicon.
 // Reading works as a normal user. Writing needs root.
 
 typedef struct {

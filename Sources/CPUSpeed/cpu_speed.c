@@ -5,7 +5,15 @@
 #include <IOKit/pwr_mgt/IOPMLib.h>
 #include <CoreFoundation/CoreFoundation.h>
 
-#define ADD5 "add $1, %0\n\t" "add $1, %0\n\t" "add $1, %0\n\t" "add $1, %0\n\t" "add $1, %0\n\t"
+// One add of 1 to a register. Intel and Apple silicon cores do one such add per clock cycle.
+#if defined(__x86_64__)
+#define ADD "add $1, %0\n\t"
+#elif defined(__aarch64__)
+#define ADD "add %0, %0, #1\n\t"
+#else
+#error "Unsupported CPU"
+#endif
+#define ADD5 ADD ADD ADD ADD ADD
 
 double cpu_measure_ghz(void) {
     static mach_timebase_info_data_t tb;

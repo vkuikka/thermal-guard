@@ -159,7 +159,9 @@ struct ContentView: View {
                         .fixedSize()
                     }
                     GroupBox { chartOrSkeleton(chart, height: 130) } label: { Label("CPU temperature", systemImage: "thermometer.medium") }
-                    GroupBox { chartOrSkeleton(speedChart, height: 90) } label: { Label("CPU speed", systemImage: "gauge.with.dots.needle.67percent") }
+                    if monitor.showsSpeed {
+                        GroupBox { chartOrSkeleton(speedChart, height: 90) } label: { Label("CPU speed", systemImage: "gauge.with.dots.needle.67percent") }
+                    }
                 }
                 .task {
                     try? await Task.sleep(for: .milliseconds(30))
@@ -206,8 +208,10 @@ struct ContentView: View {
                 metric(symbol: "thermometer.medium", value: formatTemp(monitor.cpu),
                        color: monitor.level == .normal ? .primary : levelColor)
                     .frame(width: 190, alignment: .leading)
-                metric(symbol: "gauge.with.dots.needle.67percent", value: formatPercent(monitor.cpuSpeedPercent), color: .primary)
-                InfoButton(text: speedCaption).padding(.leading, 6)
+                if monitor.showsSpeed {
+                    metric(symbol: "gauge.with.dots.needle.67percent", value: formatPercent(monitor.cpuSpeedPercent), color: .primary)
+                    InfoButton(text: speedCaption).padding(.leading, 6)
+                }
             }
             if monitor.simulatedCPU != nil { Text("Simulated").font(.caption).foregroundStyle(.orange) }
             if let limit = monitor.snapshot.macOSSpeedLimit, limit < 100 {
@@ -330,18 +334,19 @@ struct ContentView: View {
         .chartXAxis { timeAxis }
     }
 
-    /// Shows the sensors in groups. The CPU group shows the die and each core. The other sensors show a bar.
+    /// Shows the sensors in groups. The CPU group shows the die and each core on Intel, and the hottest core on
+    /// Apple silicon. The other sensors show a bar.
     @ViewBuilder private var sensorGrid: some View {
         let byKey = Dictionary(monitor.snapshot.sensors.map { ($0.key, $0) }, uniquingKeysWith: { a, _ in a })
         let cores = (1...8).compactMap { byKey["TC\($0)C"] }
         VStack(alignment: .leading, spacing: 14) {
             GroupBox {
                 VStack(alignment: .leading, spacing: 10) {
-                    if let die = byKey["TCXC"] {
+                    if let cpu = byKey[SMCReader.cpuKey] {
                         HStack(alignment: .firstTextBaseline) {
-                            Text(formatTemp(die.celsius)).font(.system(size: 30, weight: .semibold)).monospacedDigit()
-                                .foregroundStyle(heatColor(die.celsius))
-                            Text("die").foregroundStyle(.secondary)
+                            Text(formatTemp(cpu.celsius)).font(.system(size: 30, weight: .semibold)).monospacedDigit()
+                                .foregroundStyle(heatColor(cpu.celsius))
+                            Text(SMCReader.isAppleSilicon ? "hottest core" : "die").foregroundStyle(.secondary)
                         }
                     }
                     if !cores.isEmpty {
@@ -361,7 +366,7 @@ struct ContentView: View {
                 }
                 .padding(4)
             } label: { Label("CPU", systemImage: "cpu") }
-            GroupBox { sensorRows(["TCGC", "TM0P", "TPCD", "TH0a", "TW0P"], byKey).padding(4) }
+            GroupBox { sensorRows(["TCGC", "GPU", "TM0P", "TPCD", "TH0a", "TW0P"], byKey).padding(4) }
                 label: { Label("Chips", systemImage: "memorychip") }
             GroupBox { sensorRows(["TB0T", "Ts0P", "TA0V"], byKey).padding(4) }
                 label: { Label("Case", systemImage: "laptopcomputer") }
@@ -373,6 +378,7 @@ struct ContentView: View {
         "TC0P": ("Near the CPU", "cpu"),
         "TCSA": ("CPU system agent", "point.3.connected.trianglepath.dotted"),
         "TCGC": ("Graphics", "display"),
+        "GPU": ("Graphics", "display"),
         "TM0P": ("Memory", "memorychip"),
         "TPCD": ("Platform controller hub", "square.grid.3x3.square"),
         "TH0a": ("SSD", "internaldrive"),

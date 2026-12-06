@@ -85,7 +85,7 @@ public struct Snapshot: Equatable, Sendable {
 }
 
 public enum CPUSpeed {
-    /// Top turbo speed in GHz, from the kernel. It is 3.8 on an i5-1038NG7.
+    /// Top turbo speed in GHz, from the kernel. It is 3.8 on an i5-1038NG7. Nil on Apple silicon.
     public static let maxGHz: Double? = {
         var ratio: Int32 = 0
         var size = MemoryLayout<Int32>.size
@@ -93,7 +93,13 @@ public enum CPUSpeed {
         return Double(ratio) / 10
     }()
 
+    /// False on Apple silicon. On an M2 Pro in Low Power Mode, a core needs about 50 ms to reach its top speed,
+    /// and the 8 ms loop read from 1.4 to 2.7 GHz while the top speed was 2.7 GHz. A loop that is long enough would
+    /// use several percent of a core.
+    public static let canMeasure = !SMCReader.isAppleSilicon
+
     public static func measureGHz() -> Double? {
+        guard canMeasure else { return nil }
         // The scheduler puts a high-priority thread on a core that runs at full speed.
         var ghz = 0.0
         DispatchQueue.global(qos: .userInteractive).sync { ghz = cpu_measure_ghz() }
@@ -107,6 +113,7 @@ public enum CPUSpeed {
 }
 
 /// SMC temperature keys with known meaning on Intel MacBook Pros. Order is display order.
+/// On Apple silicon the SMC has the keys of the SSD, the battery, Wi-Fi and the palm rest too.
 public let knownSensors: [(key: String, name: String)] = [
     ("TCXC", "CPU die"),
     ("TC1C", "CPU core 1"), ("TC2C", "CPU core 2"), ("TC3C", "CPU core 3"), ("TC4C", "CPU core 4"),
@@ -122,7 +129,26 @@ public let knownSensors: [(key: String, name: String)] = [
     ("TA0V", "Ambient"),
 ]
 
+/// On Apple silicon the SMC has many sensors for each part, and the keys differ between chips. The app shows the
+/// hottest sensor of each group as one sensor. On an M2 Pro, the keys that start with "Tp" are on the performance
+/// cores, "Te" on the efficiency cores and "Tg" on the GPU.
+public let sensorGroups: [(key: String, name: String, prefixes: [String])] = [
+    ("CPU", "CPU, hottest core", ["Tp", "Te"]),
+    ("GPU", "GPU", ["Tg"]),
+]
+
 public enum SMCReader {
+    /// True on a Mac with Apple silicon, also when the app runs under Rosetta.
+    public static let isAppleSilicon: Bool = {
+        var value: Int32 = 0
+        var size = MemoryLayout<Int32>.size
+        return sysctlbyname("hw.optional.arm64", &value, &size, nil, 0) == 0 && value == 1
+    }()
+
+    /// The key of the sensor that the app uses as the CPU temperature: the CPU die on Intel and the hottest
+    /// core on Apple silicon.
+    public static let cpuKey = isAppleSilicon ? "CPU" : "TCXC"
+
     public static func double(_ key: String) -> Double? {
         var v = SMCValue()
         guard smc_read(key, &v) == 0 else { return nil }
@@ -130,12 +156,16 @@ public enum SMCReader {
         return smc_value_to_double(&v, &d) ? d : nil
     }
 
-    /// Encodes a value with the same type the key already has.
-    public static func encode(_ value: Double, forKey key: String) -> [UInt8]? {
+    /// The four-character type of a key, for example "flt " or "ui8 ".
+    private static func type(_ key: String) -> String? {
         var v = SMCValue()
         guard smc_read(key, &v) == 0 else { return nil }
-        let type = withUnsafeBytes(of: v.type) { String(decoding: $0.prefix(4), as: UTF8.self) }
-        switch type {
+        return withUnsafeBytes(of: v.type) { String(decoding: $0.prefix(4), as: UTF8.self) }
+    }
+
+    /// Encodes a value with the same type the key already has.
+    public static func encode(_ value: Double, forKey key: String) -> [UInt8]? {
+        switch type(key) {
         case "flt ": return withUnsafeBytes(of: Float(value)) { Array($0) }  // little-endian
         case "fpe2": let n = UInt16(max(0, value * 4)); return [UInt8(n >> 8), UInt8(n & 0xff)]
         case "ui8 ": return [UInt8(max(0, min(255, value)))]
@@ -166,25 +196,57 @@ public enum SMCReader {
         }
     }
 
+    /// The float keys of each sensor group, on Apple silicon only. The SMC of an M2 Pro has about 2200 keys.
+    /// Listing them takes about 0.4 s, so the app does it once.
+    private static let groupKeys: [String: [String]] = {
+        guard isAppleSilicon else { return [:] }
+        let all = (0..<smc_key_count()).compactMap { i -> String? in
+            var name = [CChar](repeating: 0, count: 5)
+            guard smc_key_at(i, &name) == 0 else { return nil }
+            return String(decoding: name.prefix(4).map { UInt8(bitPattern: $0) }, as: UTF8.self)
+        }
+        return Dictionary(uniqueKeysWithValues: sensorGroups.map { g in
+            (g.key, all.filter { key in g.prefixes.contains { key.hasPrefix($0) } && type(key) == "flt " })
+        })
+    }()
+
+    /// A core that is not in use can give a value that is not a temperature. On an M2 Pro these values are
+    /// below 10 °C. So only readings from 15 °C count.
+    static func hottest(_ readings: [Double]) -> Double? {
+        readings.filter { $0 >= 15 && $0 < 130 }.max()
+    }
+
+    private static func groupSensor(_ key: String) -> Sensor? {
+        guard let group = sensorGroups.first(where: { $0.key == key }),
+              let c = hottest((groupKeys[key] ?? []).compactMap(double)) else { return nil }
+        return Sensor(key: key, name: group.name, celsius: c)
+    }
+
+    private static func cpuSensor() -> Sensor? {
+        if isAppleSilicon { return groupSensor(cpuKey) }
+        guard let c = double("TCXC"), c > 0, c < 130 else { return nil }
+        return Sensor(key: "TCXC", name: "CPU die", celsius: c)
+    }
+
     public static func sensors() -> [Sensor] {
-        knownSensors.compactMap { s in
+        sensorGroups.compactMap { groupSensor($0.key) } + knownSensors.compactMap { s in
             guard let c = double(s.key), c > 0, c < 130 else { return nil }
             return Sensor(key: s.key, name: s.name, celsius: c)
         }
     }
 
-    /// With `allSensors` false, only the CPU die sensor is read. The alerts need only that one.
+    /// With `allSensors` false, only the CPU sensor is read. The alerts need only that one.
     /// With `measureSpeed` false, `cpuGHz` is nil. With `fans` given, the fans are not read and the
     /// snapshot uses those.
     public static func snapshot(now: Date = Date(), allSensors: Bool = true, measureSpeed: Bool = true,
                                 fans knownFans: [Fan]? = nil) -> Snapshot {
         var sensors: [Sensor] = []
-        if !allSensors, let c = double("TCXC"), c > 0, c < 130 {
-            sensors = [Sensor(key: "TCXC", name: "CPU die", celsius: c)]
+        if !allSensors, let s = cpuSensor() {
+            sensors = [s]
         } else {
             sensors = self.sensors()
         }
-        let cpu = sensors.first { $0.key == "TCXC" }?.celsius
+        let cpu = sensors.first { $0.key == cpuKey }?.celsius
             ?? sensors.filter { $0.key.hasPrefix("TC") && $0.key.hasSuffix("C") }.map(\.celsius).max()
             ?? sensors.first { $0.key == "TC0P" }?.celsius
         return Snapshot(date: now, cpuCelsius: cpu, sensors: sensors, fans: knownFans ?? fans(), pressure: .current(),

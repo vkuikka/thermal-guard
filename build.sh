@@ -1,7 +1,7 @@
 #!/bin/sh
 # Builds dist/Thermal Guard.app.
 #   --install  also copies the app to ~/Applications and opens it.
-#   --release  signs the app with your Developer ID, has Apple notarize it and makes
+#   --release  builds the app for Intel and Apple silicon, signs it with your Developer ID, has Apple notarize it and makes
 #              dist/ThermalGuard-<version>.zip for a GitHub release and the Homebrew cask.
 #              It needs the notarytool profile "thermal-guard", see docs/development.md.
 #              scripts/release.sh calls this and publishes the zip.
@@ -14,9 +14,12 @@ if [ "$1" = "--release" ] && ! xcrun notarytool history --keychain-profile "${NO
   exit 1
 fi
 
-swift build -c release --product ThermalGuard
-swift build -c release --product tg-helper
-BIN=.build/release
+# A release has code for Intel and for Apple silicon. Other builds have only the code for this Mac.
+ARCHS=""
+if [ "$1" = "--release" ]; then ARCHS="--arch arm64 --arch x86_64"; fi
+swift build -c release $ARCHS --product ThermalGuard
+swift build -c release $ARCHS --product tg-helper
+BIN=$(swift build -c release $ARCHS --show-bin-path)
 APP="dist/Thermal Guard.app"
 
 rm -rf "$APP"
@@ -67,6 +70,9 @@ if [ "$1" = "--release" ]; then
   IDENTITY="${SIGN_IDENTITY:-Developer ID Application: VILLE KUIKKA (6NLK95X5V5)}"
   PROFILE="${NOTARY_PROFILE:-thermal-guard}"
   ZIP="dist/ThermalGuard-$VERSION.zip"
+  for f in "$APP/Contents/MacOS/ThermalGuard" "$APP/Contents/Resources/tg-helper"; do
+    lipo "$f" -verify_arch arm64 x86_64 || { echo "$f does not have code for both Intel and Apple silicon."; exit 1; }
+  done
   # The app sends Apple Events to Spotify. The hardened runtime blocks that without this entitlement.
   ENT=.build/release.entitlements
   cat > "$ENT" <<EOF

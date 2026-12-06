@@ -8,7 +8,6 @@ cask "thermal-guard" do
   desc "Menu bar app that shows the CPU temperature and controls the fans"
   homepage "https://github.com/vkuikka/thermal-guard"
 
-  depends_on arch: :x86_64
   depends_on macos: :sonoma
 
   app "Thermal Guard.app"
