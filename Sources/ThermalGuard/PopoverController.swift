@@ -80,6 +80,9 @@ final class PopoverController: NSViewController {
         // The first page is made now. The popover then opens with its content and the right size.
         swap(to: page(for: monitor.tab), tab: monitor.tab)
         tabObserver = monitor.$tab.dropFirst().removeDuplicates().sink { [weak self] tab in self?.open(tab) }
+        // `makeAllPages` makes the view while the popover is closed. The pages then must not redraw on each reading.
+        // When the popover opens, `willShow` shows them again.
+        didClose()
     }
 
     private func open(_ tab: WindowTab) {

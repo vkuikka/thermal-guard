@@ -25,6 +25,8 @@ The popover has four tabs. The app makes the page of each tab 2 seconds after la
 
 Sensor reads, `ps` and the fan helper are on background queues. They never block the popover. The app reads the CPU temperature every 2 seconds. While the popover is closed, it measures the CPU speed, reads the power and reads the fans only every 10 seconds. With the popover closed, the app uses less than 0.5% of one core on an i5-1038NG7, and about 0.3% on an M2 Pro in Low Power Mode.
 
+While the popover is closed, the pages do not redraw: each page gets the changes of `Monitor` through a `PageRelay`, which holds them back while the page is hidden. The relays start hidden, because `makeAllPages` makes the pages a few seconds after launch while the popover is closed. Before 1.2 the tab bar and the first page redrew on each reading until the popover had been opened and closed once, and the app used about 1% of one core on an M2 Pro.
+
 The Apps tab adds up all processes of an app. For example, Chrome and its helpers count as one app. 100% means that all cores are fully busy. One `ps` reading takes about 200 ms. So the app updates the list only while the Apps tab is open (every 4 seconds). For Python, Node and similar programs, the list shows the script and its folder.
 
 ## CPU speed
