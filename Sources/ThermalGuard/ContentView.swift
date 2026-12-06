@@ -249,7 +249,7 @@ struct ContentView: View {
             if let max = CPUSpeed.maxGHz { text += " 100% is the top speed of the chip, \(String(format: "%.2f", max)) GHz." }
             text += " With only light work the cores can stay slower, so a low number does not always mean heat."
             if let e = CPUSpeed.efficiencyMaxGHz {
-                text += " If the \(SMCReader.fastestCoreName.lowercased()) cores did not run in the last 30 s, the number is light blue and shows the efficiency cores. Then 100% is their top speed, \(String(format: "%.2f", e)) GHz."
+                text += " When the efficiency cores did more of the work in the last 30 s, the number is light blue and shows the efficiency cores. Then 100% is their top speed, \(String(format: "%.2f", e)) GHz."
             } else {
                 text += " If the \(SMCReader.fastestCoreName.lowercased()) cores did not run in the last 30 s, there is no speed to show."
             }
@@ -414,6 +414,18 @@ struct ContentView: View {
                 }
                 .padding(4)
             } label: { Label("CPU", systemImage: "cpu") }
+            if !monitor.power.isEmpty {
+                GroupBox { powerRows.padding(4) } label: {
+                    HStack(spacing: 6) {
+                        Label("Power", systemImage: "bolt")
+                        InfoButton(text: powerInfo)
+                        Spacer()
+                        Button("Reset") { monitor.resetPowerPeaks() }
+                            .controlSize(.small)
+                            .help("Forget the highest power values")
+                    }
+                }
+            }
             GroupBox { sensorRows(["TCGC", "GPU", "TM0P", "Memory", "TPCD", "TH0a", "TW0P", "TCHP"], byKey).padding(4) }
                 label: { Label("Chips", systemImage: "memorychip") }
             GroupBox { sensorRows(["TB0T", "Ts0P", "TA0V", "TaLP", "TaRF"], byKey).padding(4) }
@@ -428,6 +440,38 @@ struct ContentView: View {
                 }
             }
         }
+    }
+
+    private static let powerSymbols: [String: String] = [
+        "CPU": "cpu", "GPU": "display", "Memory": "memorychip", "Neural Engine": "brain", "Whole Mac": "laptopcomputer",
+    ]
+
+    /// One row for each part: the power in watts and a bar that is full at the highest power the app has seen.
+    private var powerRows: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            ForEach(monitor.power) { r in
+                HStack(spacing: 8) {
+                    Image(systemName: Self.powerSymbols[r.part] ?? "bolt").foregroundStyle(.secondary).frame(width: 20)
+                    Text(r.part).lineLimit(1)
+                    Spacer(minLength: 8)
+                    LevelBar(fraction: monitor.powerPeaks.percent(r) / 100, color: .accentColor).frame(width: 80)
+                    Text(formatWatts(r.watts)).monospacedDigit().frame(width: 56, alignment: .trailing)
+                }
+                .help("Highest: \(formatWatts(monitor.powerPeaks.watts[r.part] ?? r.watts))")
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var powerInfo: String {
+        var text = "Power on average over the last 2 s while this window is open, and over 10 s while it is closed."
+        text += " A bar is full at the highest power that the app has seen for that part on this Mac. Reset forgets these values."
+        let peaks = monitor.power.compactMap { r in monitor.powerPeaks.watts[r.part].map { "\(r.part) \(formatWatts($0))" } }
+        if !peaks.isEmpty { text += "\nHighest: " + peaks.joined(separator: ", ") + "." }
+        if SMCReader.isAppleSilicon {
+            text += "\nThe chip counts the energy of the CPU, GPU, memory and Neural Engine. The SMC gives the power of the whole Mac. It does not count the power that charges the battery."
+        }
+        return text
     }
 
     /// Display name and symbol for each sensor key.
@@ -680,7 +724,17 @@ struct HeatBar: View {
     let color: Color
 
     var body: some View {
-        let fraction = min(1, max(0, (celsius - 20) / 80))
+        LevelBar(fraction: (celsius - 20) / 80, color: color)
+    }
+}
+
+/// A thin bar filled up to `fraction`, from 0 to 1.
+struct LevelBar: View {
+    let fraction: Double
+    let color: Color
+
+    var body: some View {
+        let fraction = min(1, max(0, fraction))
         GeometryReader { g in
             ZStack(alignment: .leading) {
                 RoundedRectangle(cornerRadius: 2).fill(Color.secondary.opacity(0.2))

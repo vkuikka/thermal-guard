@@ -79,10 +79,11 @@ final class CPUSpeedTests: XCTestCase {
                 while Date() < end { x &+= 1 }
                 XCTAssertNotEqual(x, 0)
             }
-            let r = CPUSpeed.measure()
+            let r = try XCTUnwrap(CPUSpeed.measure())
             let ghz = try XCTUnwrap(r.ghz)
             XCTAssertTrue(SpeedSteps.ghz?.contains(ghz) ?? false)
             if let e = r.efficiencyGHz { XCTAssertTrue(SpeedSteps.efficiencyGHz?.contains(e) ?? false) }
+            XCTAssertGreaterThan(r.busySeconds, 0)
             return
         }
         XCTAssertEqual(CPUSpeed.maxGHz, 3.8)  // i5-1038NG7 in the Intel Mac
@@ -93,20 +94,82 @@ final class CPUSpeedTests: XCTestCase {
     }
 }
 
-final class SpeedPercentTests: XCTestCase {
-    func testHighestReadingOfTheLast30Seconds() {
-        let now = Date()
-        let r = [(now.addingTimeInterval(-40), 3.5), (now.addingTimeInterval(-20), 2.7), (now, 1.4)]
-        XCTAssertEqual(CPUSpeed.percent(readings: r, now: now, referenceGHz: 3.5) ?? 0, 2.7 / 3.5 * 100, accuracy: 0.001)
-        XCTAssertEqual(CPUSpeed.percent(readings: [(now, 3.9)], now: now, referenceGHz: 3.5), 100)
+final class SpeedShownTests: XCTestCase {
+    private let now = Date()
+
+    private func reading(_ age: TimeInterval, _ ghz: Double?, _ eGHz: Double? = nil, busy: Double = 0, eBusy: Double = 0) -> SpeedReading {
+        SpeedReading(date: now.addingTimeInterval(-age), ghz: ghz, efficiencyGHz: eGHz, busySeconds: busy, efficiencyBusySeconds: eBusy)
     }
 
-    /// On Apple silicon, when only the efficiency cores ran, there is no reading. An old reading does not count.
+    private func shown(_ r: [SpeedReading], max: Double? = 3.5, eMax: Double? = 2.4) -> (percent: Double?, efficiency: Bool) {
+        CPUSpeed.shown(r, now: now, maxGHz: max, efficiencyMaxGHz: eMax)
+    }
+
+    /// Intel readings have no efficiency cores and no busy time.
+    func testHighestReadingOfTheLast30Seconds() {
+        let r = shown([reading(40, 3.5), reading(20, 2.7), reading(0, 1.4)], eMax: nil)
+        XCTAssertEqual(r.percent ?? 0, 2.7 / 3.5 * 100, accuracy: 0.001)
+        XCTAssertFalse(r.efficiency)
+        XCTAssertEqual(shown([reading(0, 3.9)]).percent, 100)
+    }
+
+    /// As on an M2 Pro at light work: the efficiency cores are busy 140%, the performance cores 15%.
+    func testShowsTheKindOfCoresThatWorkedLonger() {
+        let light = shown([reading(2, 3.5, 2.4, busy: 0.3, eBusy: 2.8), reading(0, 2.0, 1.2, busy: 0.3, eBusy: 2.8)])
+        XCTAssertEqual(light.percent, 100)
+        XCTAssertTrue(light.efficiency)
+        let heavy = shown([reading(0, 2.8, 2.4, busy: 16, eBusy: 8)])
+        XCTAssertEqual(heavy.percent ?? 0, 80, accuracy: 0.001)
+        XCTAssertFalse(heavy.efficiency)
+    }
+
+    /// When the performance cores did not run, the efficiency cores are shown even without busy time.
+    func testEfficiencyCoresWhenTheFastestDidNotRun() {
+        let r = shown([reading(0, nil, 1.2)])
+        XCTAssertEqual(r.percent ?? 0, 50, accuracy: 0.001)
+        XCTAssertTrue(r.efficiency)
+    }
+
+    /// An old reading does not count. Without a top speed there is no percent.
     func testNoSpeedWithoutARecentReading() {
-        let now = Date()
-        XCTAssertNil(CPUSpeed.percent(readings: [], now: now, referenceGHz: 3.5))
-        XCTAssertNil(CPUSpeed.percent(readings: [(now.addingTimeInterval(-31), 3.5)], now: now, referenceGHz: 3.5))
-        XCTAssertNil(CPUSpeed.percent(readings: [(now, 3.5)], now: now, referenceGHz: nil))
+        XCTAssertNil(shown([]).percent)
+        XCTAssertNil(shown([reading(31, 3.5, 2.4, eBusy: 1)]).percent)
+        XCTAssertNil(shown([reading(0, 3.5)], max: nil).percent)
+        XCTAssertNil(shown([reading(0, nil, 2.4)], eMax: nil).percent)
+    }
+}
+
+final class PowerTests: XCTestCase {
+    func testPeaksKeepTheHighestPowerOfEachPart() {
+        var p = PowerPeaks()
+        XCTAssertTrue(p.add([PowerReading(part: "CPU", watts: 4), PowerReading(part: "GPU", watts: 1)]))
+        XCTAssertTrue(p.add([PowerReading(part: "CPU", watts: 20)]))
+        XCTAssertFalse(p.add([PowerReading(part: "CPU", watts: 5), PowerReading(part: "GPU", watts: 0.5)]))
+        XCTAssertEqual(p.watts, ["CPU": 20, "GPU": 1])
+        XCTAssertEqual(p.percent(PowerReading(part: "CPU", watts: 5)), 25)
+        XCTAssertEqual(p.percent(PowerReading(part: "Memory", watts: 0.2)), 0)
+        p.add([PowerReading(part: "Neural Engine", watts: 0)])
+        XCTAssertEqual(p.percent(PowerReading(part: "Neural Engine", watts: 0)), 0)
+        let saved = try! JSONDecoder().decode(PowerPeaks.self, from: JSONEncoder().encode(p))
+        XCTAssertEqual(saved, p)
+    }
+
+    /// On Apple silicon the chip counts the energy of the CPU. Busy cores use more power than idle ones.
+    func testReadsTheChipPower() throws {
+        try XCTSkipUnless(SMCReader.isAppleSilicon)
+        _ = PowerMeter.read()
+        Thread.sleep(forTimeInterval: 0.5)
+        let idle = try XCTUnwrap(PowerMeter.read().first { $0.part == "CPU" }).watts
+        let end = Date().addingTimeInterval(0.5)
+        DispatchQueue.concurrentPerform(iterations: 4) { _ in
+            var x = 0.0
+            while Date() < end { x += sin(x) }
+            XCTAssertFalse(x.isNaN)
+        }
+        let busy = try XCTUnwrap(PowerMeter.read().first { $0.part == "CPU" }).watts
+        XCTAssertGreaterThan(busy, idle)
+        XCTAssertLessThan(busy, 200)
+        XCTAssertEqual(PowerMeter.read().map(\.part).first, "CPU")
     }
 }
 

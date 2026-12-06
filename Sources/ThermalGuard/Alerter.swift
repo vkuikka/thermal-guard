@@ -86,3 +86,8 @@ func formatPercent(_ p: Double?) -> String {
 }
 
 func formatTemp(_ c: Double?) -> String { TemperatureUnit.current.format(c) }
+
+/// "0.35 W" below 1 W, "4.2 W" below 10 W, "28 W" above.
+func formatWatts(_ w: Double) -> String {
+    String(format: w < 1 ? "%.2f W" : w < 10 ? "%.1f W" : "%.0f W", w)
+}

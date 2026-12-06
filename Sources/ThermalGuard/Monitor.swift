@@ -148,16 +148,18 @@ final class Monitor: ObservableObject {
     /// `ThermalGuard --log` prints each reading to stdout.
     let logReadings = CommandLine.arguments.contains("--log")
 
-    /// Recent raw speed readings. On Intel one reading is noisy because an idle core needs time to speed up. On Apple
-    /// silicon a reading is low when the performance cores had only light work.
-    private var recentGHz: [(date: Date, ghz: Double)] = []
-    /// Apple silicon only: recent speed readings of the efficiency cores.
-    private var recentEfficiencyGHz: [(date: Date, ghz: Double)] = []
+    /// Speed readings of the last 30 seconds. On Intel one reading is noisy because an idle core needs time to speed
+    /// up. On Apple silicon a reading is low when the performance cores had only light work.
+    private var recentSpeed: [SpeedReading] = []
     /// Highest CPU speed in the last 30 seconds, in percent of the normal top speed.
     @Published private(set) var cpuSpeedPercent: Double?
-    /// True when the performance cores did not run in the last 30 seconds. `cpuSpeedPercent` is then the speed of the
-    /// efficiency cores in percent of their top speed.
+    /// True when the efficiency cores were busy longer than the performance cores in the last 30 seconds.
+    /// `cpuSpeedPercent` is then the speed of the efficiency cores in percent of their top speed.
     @Published private(set) var speedFromEfficiencyCores = false
+    /// The last power reading. The app reads the power together with the speed.
+    @Published private(set) var power: [PowerReading] = []
+    /// The highest power of each part that the app has seen. Saved between launches.
+    @Published private(set) var powerPeaks: PowerPeaks
     /// Normal top speed, learned from readings while the CPU is cool. Intel only.
     @Published private(set) var speedReference: SpeedReference
     /// The speed that counts as 100%. On Intel, the CPU's top turbo speed until the app has learned the normal top
@@ -180,6 +182,12 @@ final class Monitor: ObservableObject {
         playSpotifyInstead = UserDefaults.standard.bool(forKey: "playSpotifyInstead")
         warningSound = UserDefaults.standard.string(forKey: "warningSound") ?? "Ping"
         criticalSound = UserDefaults.standard.string(forKey: "criticalSound") ?? "Sosumi"
+        if let data = UserDefaults.standard.data(forKey: "powerPeaks"),
+           let saved = try? JSONDecoder().decode(PowerPeaks.self, from: data) {
+            powerPeaks = saved
+        } else {
+            powerPeaks = PowerPeaks()
+        }
         if let data = UserDefaults.standard.data(forKey: "speedReference"),
            let saved = try? JSONDecoder().decode(SpeedReference.self, from: data) {
             speedReference = saved
@@ -201,6 +209,7 @@ final class Monitor: ObservableObject {
             fanCurve = Demo.curve
             history = Demo.history
             cpuSpeedPercent = Demo.speedPercent
+            powerPeaks = Demo.powerPeaks
         }
     }
 
@@ -256,27 +265,29 @@ final class Monitor: ObservableObject {
         let visible = isPopoverShown()
         snapshot = new
         let now = snapshot.date
-        if let ghz = snapshot.cpuGHz, ignoreFastCoresFrom.map({ now < $0 }) ?? true {
-            recentGHz.append((now, ghz))
-            if CPUSpeed.learnsTopSpeed, let c = snapshot.cpuCelsius {
+        if var reading = snapshot.speed {
+            if let from = ignoreFastCoresFrom, now >= from {
+                reading.ghz = nil
+                reading.busySeconds = 0
+            }
+            recentSpeed.append(reading)
+            if CPUSpeed.learnsTopSpeed, let ghz = reading.ghz, let c = snapshot.cpuCelsius {
                 let before = speedReference.ghz
                 speedReference.add(ghz: ghz, cpuCelsius: c)
                 if let data = try? JSONEncoder().encode(speedReference) { UserDefaults.standard.set(data, forKey: "speedReference") }
-                if speedReference.ghz != before { recentGHz = [(now, ghz)] }
+                if speedReference.ghz != before { recentSpeed = [reading] }
             }
         }
-        if let ghz = snapshot.efficiencyGHz { recentEfficiencyGHz.append((now, ghz)) }
-        recentGHz.removeAll { now.timeIntervalSince($0.date) > CPUSpeed.window }
-        recentEfficiencyGHz.removeAll { now.timeIntervalSince($0.date) > CPUSpeed.window }
+        recentSpeed.removeAll { now.timeIntervalSince($0.date) > CPUSpeed.window }
         // In demo mode the speed is made up and set in `init`.
         if !Demo.isOn {
-            if let p = CPUSpeed.percent(readings: recentGHz, now: now, referenceGHz: referenceGHz) {
-                cpuSpeedPercent = p
-                speedFromEfficiencyCores = false
-            } else {
-                cpuSpeedPercent = CPUSpeed.percent(readings: recentEfficiencyGHz, now: now, referenceGHz: CPUSpeed.efficiencyMaxGHz)
-                speedFromEfficiencyCores = cpuSpeedPercent != nil
-            }
+            let shown = CPUSpeed.shown(recentSpeed, now: now, maxGHz: referenceGHz, efficiencyMaxGHz: CPUSpeed.efficiencyMaxGHz)
+            cpuSpeedPercent = shown.percent
+            speedFromEfficiencyCores = shown.efficiency
+        }
+        if !snapshot.power.isEmpty {
+            power = snapshot.power
+            if !Demo.isOn, powerPeaks.add(power) { savePowerPeaks() }
         }
         if let cpu {
             history.append(Sample(date: now, cpu: cpu, speedPercent: cpuSpeedPercent, efficiencyOnly: speedFromEfficiencyCores))
@@ -291,7 +302,9 @@ final class Monitor: ObservableObject {
         tickCount += 1
         if tickCount % 2 == 0, visible, tab == .apps { refreshTopApps() }
         if logReadings {
-            print("\(now) cpu=\(formatTemp(cpu)) speed=\(formatPercent(cpuSpeedPercent))\(speedFromEfficiencyCores ? "(efficiency)" : "") ghz=\(snapshot.cpuGHz.map { String(format: "%.2f", $0) } ?? "--") ref=\(referenceGHz.map { String(format: "%.1f", $0) } ?? "--") heat=\(snapshot.pressure.label) level=\(level)")
+            let watts = snapshot.power.map { "\($0.part.replacingOccurrences(of: " ", with: "_"))=\(String(format: "%.2f", $0.watts))W" }
+            let busy = snapshot.speed.map { String(format: " busy=%.2f/%.2f", $0.busySeconds, $0.efficiencyBusySeconds) } ?? ""
+            print("\(now) cpu=\(formatTemp(cpu)) speed=\(formatPercent(cpuSpeedPercent))\(speedFromEfficiencyCores ? "(efficiency)" : "") ghz=\(snapshot.cpuGHz.map { String(format: "%.2f", $0) } ?? "--")\(busy) ref=\(referenceGHz.map { String(format: "%.1f", $0) } ?? "--") heat=\(snapshot.pressure.label) level=\(level) \(watts.joined(separator: " "))")
             fflush(stdout)
         }
         onTick?()
@@ -307,6 +320,17 @@ final class Monitor: ObservableObject {
             forcedMax = false
             applyFanMode()
         }
+    }
+
+    private func savePowerPeaks() {
+        if let data = try? JSONEncoder().encode(powerPeaks) { UserDefaults.standard.set(data, forKey: "powerPeaks") }
+    }
+
+    /// Forgets the highest power values. The current power becomes the new highest.
+    func resetPowerPeaks() {
+        powerPeaks = PowerPeaks()
+        powerPeaks.add(power)
+        if !Demo.isOn { savePowerPeaks() }
     }
 
     private var isReadingApps = false

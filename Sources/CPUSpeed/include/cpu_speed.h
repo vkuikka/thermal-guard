@@ -25,4 +25,19 @@ int core_states_efficiency_steps(void);
 // Returns 0 on success.
 int core_states_read(int64_t *fast, int fast_count, int64_t *eff, int eff_count);
 
+// Apple silicon only. The chip counts the energy that its parts use (IOReport, group "Energy Model").
+// The caller must not call these from two threads at once.
+#define ENERGY_CPU 0
+#define ENERGY_GPU 1
+#define ENERGY_MEMORY 2
+#define ENERGY_NEURAL 3
+#define ENERGY_PARTS 4
+
+// Starts the counting. Returns 0 if macOS has no energy counts.
+int energy_open(void);
+
+// Fills `joules` (ENERGY_PARTS values) with the energy that each part used since the last call, in joules. A part
+// that the chip does not count gets -1. Returns 0 on success.
+int energy_read(double *joules);
+
 #endif

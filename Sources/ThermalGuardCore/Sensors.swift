@@ -67,24 +67,49 @@ public struct Snapshot: Equatable, Sendable {
     public let sensors: [Sensor]
     public let fans: [Fan]
     public let pressure: ThermalPressure
+    /// Nil when the app did not measure the speed.
+    public let speed: SpeedReading?
     /// Clock speed in GHz that one core reaches now. On Apple silicon, the highest speed that a performance core
     /// ran at since the reading before.
-    public let cpuGHz: Double?
-    /// Apple silicon only: the highest speed that an efficiency core ran at since the reading before.
-    public let efficiencyGHz: Double?
+    public var cpuGHz: Double? { speed?.ghz }
+    /// Power of each part. Empty when the app did not read it.
+    public let power: [PowerReading]
     /// Speed limit that macOS sets, in percent. 100 means no limit.
     public let macOSSpeedLimit: Int?
 
     public init(date: Date, cpuCelsius: Double?, sensors: [Sensor], fans: [Fan], pressure: ThermalPressure,
-                cpuGHz: Double?, efficiencyGHz: Double? = nil, macOSSpeedLimit: Int?) {
+                speed: SpeedReading?, power: [PowerReading] = [], macOSSpeedLimit: Int?) {
         self.date = date
         self.cpuCelsius = cpuCelsius
         self.sensors = sensors
         self.fans = fans
         self.pressure = pressure
-        self.cpuGHz = cpuGHz
-        self.efficiencyGHz = efficiencyGHz
+        self.speed = speed
+        self.power = power
         self.macOSSpeedLimit = macOSSpeedLimit
+    }
+}
+
+/// One speed reading. On Apple silicon it covers all the time since the reading before.
+public struct SpeedReading: Equatable, Sendable {
+    public var date: Date
+    /// Highest speed of the fastest cores in GHz. On Apple silicon nil if they did not run.
+    public var ghz: Double?
+    /// Apple silicon only: the highest speed of the efficiency cores in GHz. Nil if they did not run.
+    public var efficiencyGHz: Double?
+    /// Apple silicon only: how long the fastest cores were busy, added up over the cores. Two cores busy for
+    /// one second each count as two seconds.
+    public var busySeconds: Double
+    /// Apple silicon only: the same for the efficiency cores.
+    public var efficiencyBusySeconds: Double
+
+    public init(date: Date, ghz: Double?, efficiencyGHz: Double? = nil, busySeconds: Double = 0,
+                efficiencyBusySeconds: Double = 0) {
+        self.date = date
+        self.ghz = ghz
+        self.efficiencyGHz = efficiencyGHz
+        self.busySeconds = busySeconds
+        self.efficiencyBusySeconds = efficiencyBusySeconds
     }
 }
 
@@ -111,17 +136,14 @@ public enum CPUSpeed {
     /// gives it.
     public static let learnsTopSpeed = !SMCReader.isAppleSilicon
 
-    /// The speed now in GHz. On Apple silicon also the speed of the efficiency cores.
-    public static func measure() -> (ghz: Double?, efficiencyGHz: Double?) {
-        if SMCReader.isAppleSilicon {
-            let r = SpeedSteps.read()
-            return (r.fast, r.efficiency)
-        }
-        return (measureGHz(), nil)
+    /// The speed now. On Apple silicon also the speed of the efficiency cores and how long each kind was busy.
+    public static func measure(now: Date = Date()) -> SpeedReading? {
+        if SMCReader.isAppleSilicon { return SpeedSteps.read(now: now) }
+        return measureGHz().map { SpeedReading(date: now, ghz: $0) }
     }
 
     public static func measureGHz() -> Double? {
-        if SMCReader.isAppleSilicon { return SpeedSteps.read().fast }
+        if SMCReader.isAppleSilicon { return SpeedSteps.read(now: Date())?.ghz }
         // The scheduler puts a high-priority thread on a core that runs at full speed.
         var ghz = 0.0
         DispatchQueue.global(qos: .userInteractive).sync { ghz = cpu_measure_ghz() }
@@ -131,12 +153,22 @@ public enum CPUSpeed {
     /// The app shows the highest speed of this many seconds.
     public static let window: TimeInterval = 30
 
-    /// The highest reading of the last 30 s in percent of `referenceGHz`, at most 100. Nil without a reading in that
-    /// time. On Apple silicon there is no reading while the performance cores do not run.
-    public static func percent(readings: [(date: Date, ghz: Double)], now: Date, referenceGHz: Double?) -> Double? {
-        guard let ref = referenceGHz, ref > 0,
-              let top = readings.filter({ now.timeIntervalSince($0.date) <= window }).map(\.ghz).max() else { return nil }
-        return min(100, top / ref * 100)
+    /// The speed that the app shows, from the readings of the last 30 s. It is the highest speed of the kind of cores
+    /// that were busy longer: the fastest cores in percent of `maxGHz`, or the efficiency cores in percent of
+    /// `efficiencyMaxGHz`. Then `efficiency` is true. At most 100. Nil without a reading in that time.
+    public static func shown(_ readings: [SpeedReading], now: Date, maxGHz: Double?, efficiencyMaxGHz: Double?)
+        -> (percent: Double?, efficiency: Bool) {
+        let recent = readings.filter { now.timeIntervalSince($0.date) <= window }
+        let fast = percent(recent.compactMap(\.ghz), of: maxGHz)
+        let efficiency = percent(recent.compactMap(\.efficiencyGHz), of: efficiencyMaxGHz)
+        let efficiencyBusier = recent.map(\.efficiencyBusySeconds).reduce(0, +) > recent.map(\.busySeconds).reduce(0, +)
+        if let efficiency, efficiencyBusier || fast == nil { return (efficiency, true) }
+        return (fast, false)
+    }
+
+    private static func percent(_ ghz: [Double], of max: Double?) -> Double? {
+        guard let max, max > 0, let top = ghz.max() else { return nil }
+        return min(100, top / max * 100)
     }
 
     public static func macOSLimit() -> Int? {
@@ -329,7 +361,7 @@ public enum SMCReader {
     }
 
     /// With `allSensors` false, only the CPU sensor is read. The alerts need only that one.
-    /// With `measureSpeed` false, `cpuGHz` is nil. With `fans` given, the fans are not read and the
+    /// With `measureSpeed` false, the speed and the power are not read. With `fans` given, the fans are not read and the
     /// snapshot uses those.
     public static func snapshot(now: Date = Date(), allSensors: Bool = true, measureSpeed: Bool = true,
                                 fans knownFans: [Fan]? = nil) -> Snapshot {
@@ -342,8 +374,8 @@ public enum SMCReader {
         let cpu = sensors.first { $0.key == cpuKey }?.celsius
             ?? sensors.filter { $0.key.hasPrefix("TC") && $0.key.hasSuffix("C") }.map(\.celsius).max()
             ?? sensors.first { $0.key == "TC0P" }?.celsius
-        let speed: (ghz: Double?, efficiencyGHz: Double?) = measureSpeed ? CPUSpeed.measure() : (nil, nil)
         return Snapshot(date: now, cpuCelsius: cpu, sensors: sensors, fans: knownFans ?? fans(), pressure: .current(),
-                        cpuGHz: speed.ghz, efficiencyGHz: speed.efficiencyGHz, macOSSpeedLimit: CPUSpeed.macOSLimit())
+                        speed: measureSpeed ? CPUSpeed.measure(now: now) : nil,
+                        power: measureSpeed ? PowerMeter.read() : [], macOSSpeedLimit: CPUSpeed.macOSLimit())
     }
 }

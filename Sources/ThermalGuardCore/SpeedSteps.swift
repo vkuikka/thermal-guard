@@ -33,17 +33,21 @@ enum SpeedSteps {
 
     private static let lock = NSLock()
 
-    /// The highest speed that a fastest core and an efficiency core ran at since the last call, in GHz. Nil for
-    /// cores that did not run.
-    static func read() -> (fast: Double?, efficiency: Double?) {
-        guard let ghz else { return (nil, nil) }
+    /// The highest speed that a fastest core and an efficiency core ran at since the last call, and how long the cores
+    /// of each kind were busy. Nil if macOS has no counts.
+    static func read(now: Date) -> SpeedReading? {
+        guard let ghz else { return nil }
         lock.lock()
         defer { lock.unlock() }
         let eSteps = efficiencyGHz ?? []
         var fast = [Int64](repeating: 0, count: ghz.count)
         var eff = [Int64](repeating: 0, count: max(1, eSteps.count))
-        guard core_states_read(&fast, Int32(ghz.count), &eff, Int32(eSteps.count)) == 0 else { return (nil, nil) }
-        return (highestGHz(ticks: fast, steps: ghz), highestGHz(ticks: eff, steps: eSteps))
+        guard core_states_read(&fast, Int32(ghz.count), &eff, Int32(eSteps.count)) == 0 else { return nil }
+        // macOS counts in ticks of 24 MHz.
+        return SpeedReading(date: now, ghz: highestGHz(ticks: fast, steps: ghz),
+                            efficiencyGHz: highestGHz(ticks: eff, steps: eSteps),
+                            busySeconds: Double(fast.reduce(0, +)) / 24e6,
+                            efficiencyBusySeconds: eSteps.isEmpty ? 0 : Double(eff.reduce(0, +)) / 24e6)
     }
 
     /// The highest step with any time in it.
