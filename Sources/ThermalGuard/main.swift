@@ -1,0 +1,85 @@
+import AppKit
+import SwiftUI
+import ThermalGuardCore
+
+// `ThermalGuard --write-icon <path> <size> <text> [<level 0-2>]` writes the dock icon to a PNG and exits.
+let cliArgs = CommandLine.arguments
+if cliArgs.count >= 5, cliArgs[1] == "--write-icon" {
+    MainActor.assumeIsolated {
+        let level = cliArgs.count >= 6 ? AlertLevel(rawValue: Int(cliArgs[5]) ?? 0) ?? .normal : .normal
+        DockIcon.writePNG(to: cliArgs[2], size: Int(cliArgs[3]) ?? 512, text: cliArgs[4], level: level)
+    }
+    exit(0)
+}
+
+@MainActor
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    let monitor = Monitor()
+    var menuBarItem: MenuBarItem!
+    let termSource = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
+
+    func applicationDidFinishLaunching(_ note: Notification) {
+        menuBarItem = MenuBarItem(monitor: monitor)
+        NotificationCenter.default.addObserver(forName: .criticalHeat, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.menuBarItem.show() }
+        }
+        monitor.isPopoverShown = { [weak self] in self?.menuBarItem.isPopoverShown ?? false }
+        monitor.onTick = { [weak self] in self?.menuBarItem.update() }
+        monitor.applyShowInDock()
+        monitor.applyMusicBlocker()
+        monitor.start()
+        // `kill` and `pkill` send SIGTERM. The app then quits normally and sets the fans to Auto.
+        signal(SIGTERM, SIG_IGN)
+        termSource.setEventHandler { NSApp.terminate(nil) }
+        termSource.resume()
+        let a = CommandLine.arguments
+        if a.contains("--tab") || a.contains("--simulate-cpu") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { self.menuBarItem.show() }
+        }
+        // Makes the tab pages after launch, so the first open of each tab does not wait.
+        if !a.contains("--no-prebuild") { DispatchQueue.main.asyncAfter(deadline: .now() + 2) { self.menuBarItem.makeAllPages() } }
+        // `ThermalGuard --open-later Sensors` opens the popover 5 s after launch, when the pages are made.
+        // Then it opens the Sensors tab. Used to check the first open of each tab.
+        if let i = a.firstIndex(of: "--open-later"), i + 1 < a.count, let tab = WindowTab(rawValue: a[i + 1]) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 5) { self.menuBarItem.show() }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 6) { self.monitor.tab = tab }
+        }
+        if a.contains("--bench-tabs") { DispatchQueue.main.asyncAfter(deadline: .now() + 4) { self.menuBarItem.benchTabs() } }
+        // `ThermalGuard --test-alert` plays the warning alert 2 s after launch. Used to check the blink.
+        if a.contains("--test-alert") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { self.monitor.testAlert() }
+        }
+    }
+
+    func applicationShouldHandleReopen(_ app: NSApplication, hasVisibleWindows: Bool) -> Bool {
+        menuBarItem.show()
+        return true
+    }
+
+    func applicationWillTerminate(_ note: Notification) { monitor.restoreFans() }
+
+    func applicationDockMenu(_ app: NSApplication) -> NSMenu? {
+        readingsMenu(monitor: monitor, target: menuBarItem)
+    }
+}
+
+let app = NSApplication.shared
+let delegate = MainActor.assumeIsolated { AppDelegate() }
+app.delegate = delegate
+app.setActivationPolicy(.regular)
+
+// Minimal main menu so Cmd-Q and Cmd-W work.
+let mainMenu = NSMenu()
+let appItem = NSMenuItem()
+mainMenu.addItem(appItem)
+let appMenu = NSMenu()
+appMenu.addItem(withTitle: "Quit Thermal Guard", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+appItem.submenu = appMenu
+let fileItem = NSMenuItem()
+mainMenu.addItem(fileItem)
+let fileMenu = NSMenu(title: "File")
+fileMenu.addItem(withTitle: "Close Window", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+fileItem.submenu = fileMenu
+app.mainMenu = mainMenu
+
+app.run()

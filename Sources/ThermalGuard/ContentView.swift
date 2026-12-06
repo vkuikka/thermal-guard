@@ -1,0 +1,698 @@
+import SwiftUI
+import Charts
+import Combine
+import ThermalGuardCore
+
+/// The alert banner, the tab picker and the quit button above the pages.
+struct TabBar: View {
+    @ObservedObject var relay: PageRelay
+    private var monitor: Monitor { relay.monitor }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if monitor.level >= .warning { AlertBanner(level: monitor.level) }
+            HStack {
+                Picker("Tab", selection: monitor.binding(\.tab)) {
+                    ForEach(WindowTab.allCases) { Text($0.rawValue).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .fixedSize()
+                Spacer()
+                Button { NSApp.terminate(nil) } label: {
+                    Image(systemName: "power").font(.system(size: 14, weight: .medium))
+                }
+                .buttonStyle(.borderless)
+                .help("Quit Thermal Guard")
+            }
+        }
+        .padding([.horizontal, .top], 16)
+        .padding(.bottom, 10)
+        .frame(width: MenuBarItem.popoverWidth, alignment: .leading)
+    }
+}
+
+struct AlertBanner: View {
+    let level: AlertLevel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(level == .critical ? "Mac is too hot" : "Mac is getting hot").font(.headline)
+            Text(level == .critical
+                 ? "Uncover the fan vents and stop heavy work now."
+                 : "Check that the fan vents are not covered.")
+        }
+        .foregroundStyle(.white)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(12)
+        .background(Color(nsColor: DockIcon.color(for: level)), in: RoundedRectangle(cornerRadius: 6))
+    }
+}
+
+/// The last fan control error under the page.
+struct ErrorFooter: View {
+    @ObservedObject var fans: FanController
+
+    var body: some View {
+        if let e = fans.lastError {
+            Text(e).foregroundStyle(.red).font(.callout).textSelection(.enabled)
+                .padding([.horizontal, .bottom], 16)
+                .frame(width: MenuBarItem.popoverWidth, alignment: .leading)
+        }
+    }
+}
+
+/// Gray blocks in the shape of a page. Shown for a moment while a page is made.
+struct PageSkeleton: View {
+    let height: CGFloat
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            ForEach(0..<max(1, Int(height / 90)), id: \.self) { _ in
+                RoundedRectangle(cornerRadius: 6).fill(Color.secondary.opacity(0.08)).frame(height: 76)
+            }
+        }
+        .padding(12)
+        .frame(width: MenuBarItem.popoverWidth, height: height, alignment: .top)
+    }
+}
+
+/// Passes the changes of the monitor on to one view, but only while the view is shown.
+/// Hidden pages then do not redraw on each reading.
+@MainActor
+final class PageRelay: ObservableObject {
+    let monitor: Monitor
+    private var changeObserver: AnyCancellable?
+    private var isShown = true
+    private var missedChange = false
+    /// Called after each change that the relay passes on.
+    var didSend: (() -> Void)?
+
+    init(monitor: Monitor) {
+        self.monitor = monitor
+        changeObserver = monitor.objectWillChange.sink { [weak self] _ in
+            guard let self else { return }
+            if self.isShown { self.send() } else { self.missedChange = true }
+        }
+    }
+
+    func hide() { isShown = false }
+
+    /// With `updateNow` false, the view first appears as it was, and gets the new readings a moment
+    /// later. The screen then changes right after a click.
+    func show(updateNow: Bool) {
+        isShown = true
+        guard missedChange else { return }
+        missedChange = false
+        if updateNow {
+            send()
+        } else {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.03) { [weak self] in
+                guard let self, self.isShown else { return }
+                self.send()
+            }
+        }
+    }
+
+    private func send() {
+        objectWillChange.send()
+        didSend?()
+    }
+}
+
+extension Monitor {
+    func binding<T>(_ key: ReferenceWritableKeyPath<Monitor, T>) -> Binding<T> {
+        Binding(get: { self[keyPath: key] }, set: { self[keyPath: key] = $0 })
+    }
+}
+
+/// One tab page of the popover.
+struct ContentView: View {
+    @ObservedObject var relay: PageRelay
+    @ObservedObject var fans: FanController
+    let tab: WindowTab
+    private var monitor: Monitor { relay.monitor }
+    /// The charts are made a moment after the rest of the page. The popover then opens without waiting for them.
+    @State private var chartsShown = false
+
+    init(relay: PageRelay, tab: WindowTab) {
+        self.relay = relay
+        self.fans = relay.monitor.fans
+        self.tab = tab
+    }
+
+    private func bind<T>(_ key: ReferenceWritableKeyPath<Monitor, T>) -> Binding<T> { monitor.binding(key) }
+
+    var body: some View {
+        Group {
+            switch tab {
+            case .status:
+                page {
+                    status
+                    HStack {
+                        Image(systemName: "clock").foregroundStyle(.secondary)
+                        Picker("Chart range", selection: bind(\.chartRange)) {
+                            ForEach(ChartRange.allCases) { Text($0.label).tag($0) }
+                        }
+                        .pickerStyle(.segmented)
+                        .labelsHidden()
+                        .fixedSize()
+                    }
+                    GroupBox { chartOrSkeleton(chart, height: 130) } label: { Label("CPU temperature", systemImage: "thermometer.medium") }
+                    GroupBox { chartOrSkeleton(speedChart, height: 90) } label: { Label("CPU speed", systemImage: "gauge.with.dots.needle.67percent") }
+                }
+                .task {
+                    try? await Task.sleep(for: .milliseconds(30))
+                    chartsShown = true
+                }
+            case .sensors:
+                page { sensorGrid }
+            case .apps:
+                page {
+                    HStack {
+                        Text("Apps by CPU use").font(.headline)
+                        InfoButton(text: "Activity Monitor shows 100% for each busy core. Here the numbers are divided by the number of cores, so all apps together add up to at most 100%.")
+                    }
+                    appList
+                }
+            case .settings:
+                settingsPage
+            }
+        }
+        .frame(width: MenuBarItem.popoverWidth)
+    }
+
+    @ViewBuilder private func chartOrSkeleton(_ chart: some View, height: CGFloat) -> some View {
+        if chartsShown {
+            chart.frame(height: height).padding(4)
+        } else {
+            RoundedRectangle(cornerRadius: 4).fill(Color.secondary.opacity(0.08)).frame(height: height).padding(4)
+        }
+    }
+
+    private func page<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 14) { content() }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(12)
+    }
+
+    private var unit: TemperatureUnit { monitor.temperatureUnit }
+
+    private var levelColor: Color { Color(nsColor: DockIcon.color(for: monitor.level)) }
+
+    private var status: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .center, spacing: 0) {
+                metric(symbol: "thermometer.medium", value: formatTemp(monitor.cpu),
+                       color: monitor.level == .normal ? .primary : levelColor)
+                    .frame(width: 190, alignment: .leading)
+                metric(symbol: "gauge.with.dots.needle.67percent", value: formatPercent(monitor.cpuSpeedPercent), color: .primary)
+                InfoButton(text: speedCaption).padding(.leading, 6)
+            }
+            if monitor.simulatedCPU != nil { Text("Simulated").font(.caption).foregroundStyle(.orange) }
+            if let limit = monitor.snapshot.macOSSpeedLimit, limit < 100 {
+                Text("macOS limits the CPU to \(limit)%.").font(.caption).foregroundStyle(.orange)
+            }
+            HStack(spacing: 0) {
+                FanRow(fans: monitor.snapshot.fans)
+                InfoButton(text: fanInfo).padding(.leading, 6)
+            }
+        }
+    }
+
+    private func metric(symbol: String, value: String, color: Color) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: symbol).font(.system(size: 24)).foregroundStyle(.secondary).frame(width: 30)
+            Text(value)
+                .font(.system(size: 36, weight: .semibold, design: .rounded).monospacedDigit())
+                .foregroundStyle(color)
+        }
+    }
+
+    private var fanInfo: String {
+        let fans = monitor.snapshot.fans
+        let lines = fans.map { f in
+            "\(Fan.name(index: f.index, count: fans.count)): \(Int(f.rpm)) rpm, max \(Int(f.maxRPM)) rpm."
+        }
+        return (["Fan speed as a percent of the max speed. The left fan is first."] + lines)
+            .joined(separator: "\n")
+    }
+
+    private var speedCaption: String {
+        var text = "Highest speed in the last 30 s."
+        if let ref = monitor.speedReference.ghz {
+            text += " 100% is the top speed when the CPU is cool, \(String(format: "%.1f", ref)) GHz."
+        } else if let max = CPUSpeed.maxGHz {
+            text += " 100% is \(String(format: "%.1f", max)) GHz until the app has measured the CPU while it is cool."
+        }
+        return text
+    }
+
+    private var appList: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if monitor.topApps.isEmpty {
+                ForEach(0..<8, id: \.self) { _ in
+                    RoundedRectangle(cornerRadius: 4).fill(Color.secondary.opacity(0.08)).frame(height: 18)
+                }
+            }
+            ForEach(monitor.topApps) { app in
+                HStack(spacing: 8) {
+                    Image(nsImage: app.appPath.map { NSWorkspace.shared.icon(forFile: $0) }
+                          ?? NSWorkspace.shared.icon(for: .unixExecutable))
+                        .resizable().frame(width: 18, height: 18)
+                    Text(app.name).lineLimit(1).truncationMode(.middle)
+                    Spacer(minLength: 8)
+                    GeometryReader { g in
+                        ZStack(alignment: .leading) {
+                            Rectangle().fill(Color.secondary.opacity(0.15))
+                            Rectangle().fill(app.percent >= 25 ? Color.orange : Color.accentColor)
+                                .frame(width: g.size.width * min(1, app.percent / 100))
+                        }
+                    }
+                    .frame(width: 90, height: 6)
+                    Text(formatPercent(app.percent)).monospacedDigit().frame(width: 40, alignment: .trailing)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    /// The charts always show the whole range, also before the app has readings for all of it.
+    private var chartStart: Date { Date().addingTimeInterval(-monitor.chartRange.seconds) }
+
+    /// Readings inside the chart range, reduced to at most 300 points so long ranges draw fast.
+    /// Temperature keeps the highest value per point and speed the lowest, so peaks and drops show.
+    private func chartPoints(_ value: (Sample) -> Double?, keep: Downsample.Keep) -> [(date: Date, value: Double)] {
+        let start = chartStart
+        let points = monitor.history.filter { $0.date >= start }.compactMap { s in value(s).map { (s.date, $0) } }
+        return Downsample.series(points, buckets: 300, keep: keep)
+    }
+
+    /// A time label close to the right edge has no room and shows as "1...". Such a time gets only its line.
+    private var timeAxis: some AxisContent {
+        let range = monitor.chartRange.seconds
+        return AxisMarks { value in
+            AxisGridLine()
+            AxisTick()
+            if let date = value.as(Date.self), -date.timeIntervalSinceNow > range * 0.12 {
+                AxisValueLabel()
+            }
+        }
+    }
+
+    private var speedChart: some View {
+        Chart(chartPoints({ $0.speedPercent }, keep: .min), id: \.date) { p in
+            LineMark(x: .value("Time", p.date), y: .value("%", p.value))
+                .interpolationMethod(.monotone)
+                .foregroundStyle(.green)
+        }
+        .chartYScale(domain: 0...100)
+        .chartXScale(domain: chartStart...Date())
+        .chartXAxis { timeAxis }
+    }
+
+    private var chart: some View {
+        let s = monitor.settings
+        return Chart {
+            ForEach(chartPoints({ $0.cpu }, keep: .max), id: \.date) { p in
+                LineMark(x: .value("Time", p.date), y: .value(unit.rawValue, unit.convert(p.value)))
+                    .interpolationMethod(.monotone)
+            }
+            RuleMark(y: .value("Warning", unit.convert(s.warningCelsius)))
+                .foregroundStyle(.yellow.opacity(0.7))
+                .lineStyle(StrokeStyle(lineWidth: 1, dash: [4, 3]))
+            RuleMark(y: .value("Critical", unit.convert(s.criticalCelsius)))
+                .foregroundStyle(.red.opacity(0.7))
+                .lineStyle(StrokeStyle(lineWidth: 1, dash: [4, 3]))
+        }
+        .chartYScale(domain: unit.convert(30)...unit.convert(105))
+        .chartXScale(domain: chartStart...Date())
+        .chartXAxis { timeAxis }
+    }
+
+    /// Shows the sensors in groups. The CPU group shows the die and each core. The other sensors show a bar.
+    @ViewBuilder private var sensorGrid: some View {
+        let byKey = Dictionary(monitor.snapshot.sensors.map { ($0.key, $0) }, uniquingKeysWith: { a, _ in a })
+        let cores = (1...8).compactMap { byKey["TC\($0)C"] }
+        VStack(alignment: .leading, spacing: 14) {
+            GroupBox {
+                VStack(alignment: .leading, spacing: 10) {
+                    if let die = byKey["TCXC"] {
+                        HStack(alignment: .firstTextBaseline) {
+                            Text(formatTemp(die.celsius)).font(.system(size: 30, weight: .semibold)).monospacedDigit()
+                                .foregroundStyle(heatColor(die.celsius))
+                            Text("die").foregroundStyle(.secondary)
+                        }
+                    }
+                    if !cores.isEmpty {
+                        HStack(spacing: 8) {
+                            ForEach(Array(cores.enumerated()), id: \.offset) { i, core in
+                                VStack(spacing: 2) {
+                                    Text(formatTemp(core.celsius)).font(.body.monospacedDigit()).foregroundStyle(heatColor(core.celsius))
+                                    Text("Core \(i + 1)").font(.caption).foregroundStyle(.secondary)
+                                }
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 6)
+                                .background(Color.secondary.opacity(0.1), in: RoundedRectangle(cornerRadius: 6))
+                            }
+                        }
+                    }
+                    sensorRows(["TC0P", "TCSA"], byKey)
+                }
+                .padding(4)
+            } label: { Label("CPU", systemImage: "cpu") }
+            GroupBox { sensorRows(["TCGC", "TM0P", "TPCD", "TH0a", "TW0P"], byKey).padding(4) }
+                label: { Label("Chips", systemImage: "memorychip") }
+            GroupBox { sensorRows(["TB0T", "Ts0P", "TA0V"], byKey).padding(4) }
+                label: { Label("Case", systemImage: "laptopcomputer") }
+        }
+    }
+
+    /// Display name and symbol for each sensor key.
+    private static let sensorLooks: [String: (name: String, symbol: String)] = [
+        "TC0P": ("Near the CPU", "cpu"),
+        "TCSA": ("CPU system agent", "point.3.connected.trianglepath.dotted"),
+        "TCGC": ("Graphics", "display"),
+        "TM0P": ("Memory", "memorychip"),
+        "TPCD": ("Platform controller hub", "square.grid.3x3.square"),
+        "TH0a": ("SSD", "internaldrive"),
+        "TW0P": ("Wi-Fi", "wifi"),
+        "TB0T": ("Battery", "battery.75percent"),
+        "Ts0P": ("Palm rest", "hand.raised"),
+        "TA0V": ("Ambient air", "wind"),
+    ]
+
+    private func sensorRows(_ keys: [String], _ byKey: [String: Sensor]) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            ForEach(keys.compactMap { byKey[$0] }) { s in
+                let look = Self.sensorLooks[s.key] ?? (s.name, "thermometer.medium")
+                HStack(spacing: 8) {
+                    Image(systemName: look.symbol).foregroundStyle(.secondary).frame(width: 20)
+                    Text(look.name).lineLimit(1)
+                    Spacer(minLength: 8)
+                    HeatBar(celsius: s.celsius, color: s.celsius >= 70 ? heatColor(s.celsius) : .secondary).frame(width: 80)
+                    Text(formatTemp(s.celsius)).monospacedDigit().frame(width: 46, alignment: .trailing)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    /// Normal text color while cool, yellow from 70°C, red from 90°C.
+    private func heatColor(_ celsius: Double) -> Color {
+        celsius >= 90 ? .red : celsius >= 70 ? .yellow : .primary
+    }
+
+    private var settingsPage: some View {
+        page {
+            GroupBox { fanSection.padding(4) } label: {
+                HStack {
+                    Text("Fans")
+                    if fans.helperInstalled {
+                        InfoButton(text: "Thermal Guard changes the fan speed with a small helper that has admin rights. When the app quits, the fans go back to Auto.",
+                                   button: ("Stop allowing fan control", { fans.uninstall() }))
+                    }
+                }
+            }
+            GroupBox {
+                alertSettings.padding(4)
+            } label: {
+                HStack {
+                    Text("Alerts")
+                    InfoButton(text: "The alert comes when the CPU stays above the temperature for \(Int(AlertSettings.holdSeconds)) seconds. Then the sound plays.")
+                }
+            }
+            GroupBox("Display and login") { dockSettings.padding(4) }
+            GroupBox {
+                VStack(alignment: .leading, spacing: 8) {
+                    Toggle("Keep Apple Music closed", isOn: bind(\.keepMusicClosed))
+                    Toggle("Play Spotify instead", isOn: bind(\.playSpotifyInstead))
+                        .disabled(!monitor.keepMusicClosed)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(4)
+            } label: {
+                HStack {
+                    Text("Apple Music")
+                    InfoButton(text: "macOS opens Apple Music when you press the play key on the keyboard or on headphones and nothing else plays sound. With this on, Thermal Guard closes Apple Music each time it opens. It can then open Spotify and start the music there. macOS asks once if Thermal Guard may control Spotify.")
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private var fanSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if fans.helperInstalled {
+                HStack {
+                    // Same width as the fan names below, so the options line up with the bars.
+                    Text("Fan speed").frame(width: 80, alignment: .leading)
+                    Picker("Fan speed", selection: bind(\.fanMode)) {
+                        ForEach(FanMode.allCases) { Text($0.rawValue).tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .fixedSize()
+                    .onChange(of: monitor.fanMode) { monitor.applyFanMode() }
+                }
+            }
+            ForEach(monitor.snapshot.fans) { f in
+                HStack(alignment: .top) {
+                    Text(Fan.name(index: f.index, count: monitor.snapshot.fans.count))
+                        .frame(width: 80, alignment: .leading)
+                    if fans.helperInstalled, monitor.fanMode == .fixed {
+                        fanSlider(f)
+                    } else {
+                        RPMBar(rpm: f.rpm, min: f.minRPM, max: f.maxRPM)
+                    }
+                }
+            }
+            // `--preview-curve` shows the curve settings in every mode. Used for screenshots.
+            if fans.helperInstalled, monitor.fanMode == .curve || CommandLine.arguments.contains("--preview-curve") {
+                FanCurveEditor(curve: bind(\.fanCurve), cpu: monitor.cpu, percent: monitor.curvePercent, unit: unit)
+                rampSettings
+            }
+            if !fans.helperInstalled {
+                HStack {
+                    Button("Allow fan control") { fans.install() }
+                    InfoButton(text: "To change the fan speed, Thermal Guard needs your permission. macOS asks for your password once.")
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var rampSettings: some View {
+        HStack(spacing: 6) {
+            secondsField("Ramp up", value: bind(\.fanCurve.rampUpSeconds), range: 0...60)
+            Spacer().frame(width: 12)
+            secondsField("Ramp down", value: bind(\.fanCurve.rampDownSeconds), range: 0...120)
+            Spacer()
+            Button { monitor.fanCurve = .standard } label: {
+                Image(systemName: "arrow.counterclockwise")
+            }
+            .buttonStyle(.borderless)
+            .foregroundStyle(.secondary)
+            .disabled(monitor.fanCurve == .standard)
+            .accessibilityLabel("Reset the curve")
+            InfoButton(text: "Drag the points to set the fan speed for each CPU temperature. 0% is the lowest speed of the fans and 100% the highest. The dashed line is the default curve. The orange dot shows the CPU temperature and the fan speed now.\n\nRamp up is the time for the fans to go from the lowest to the highest speed. Ramp down is the time back. Longer times give slower and quieter changes.\n\nThe arrow icon sets the curve and the times back to the default.")
+        }
+    }
+
+    /// Shows a label, the seconds and a stepper. It looks the same as the alert temperatures.
+    private func secondsField(_ label: String, value: Binding<Double>, range: ClosedRange<Double>) -> some View {
+        HStack(spacing: 6) {
+            Text(label)
+            HStack(spacing: 2) {
+                Text("\(Int(value.wrappedValue)) s").monospacedDigit().frame(width: 34, alignment: .trailing)
+                Stepper(label, value: value, in: range).labelsHidden()
+            }
+        }
+    }
+
+    /// Fits "Fans to max at", the longest label in the alert settings.
+    private static let alertLabelWidth: CGFloat = 100
+    /// Fits the temperature and its stepper, also in °F.
+    private static let alertTemperatureWidth: CGFloat = 66
+    private static let alertSpacing: CGFloat = 14
+
+    /// Rows with fixed column widths. The sound menu and the "Fans to max at" control fill the rest.
+    /// All rows then end at the right edge.
+    private var alertSettings: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            alertRow(.warning, "Warning", color: .yellow, celsius: bind(\.settings.warningCelsius), range: 60...105,
+                     sound: bind(\.warningSound))
+            alertRow(.critical, "Critical", color: .red, celsius: bind(\.settings.criticalCelsius), range: 60...110,
+                     sound: bind(\.criticalSound))
+            if fans.helperInstalled {
+                HStack(spacing: Self.alertSpacing) {
+                    Text("Fans to max at").frame(width: Self.alertLabelWidth, alignment: .leading)
+                    StretchSegments(options: MaxFansAt.allCases.map { ($0.rawValue, $0) }, selection: bind(\.maxFansAt))
+                }
+                .padding(.top, 4)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func alertRow(_ level: AlertLevel, _ label: String, color: Color, celsius: Binding<Double>, range: ClosedRange<Double>,
+                          sound: Binding<String>) -> some View {
+        HStack(spacing: Self.alertSpacing) {
+            Text(label).foregroundStyle(color).frame(width: Self.alertLabelWidth, alignment: .leading)
+            HStack(spacing: 2) {
+                Text(unit.format(celsius.wrappedValue)).monospacedDigit()
+                Stepper(label, value: celsius, in: range, step: unit.stepInCelsius).labelsHidden()
+            }
+            .frame(width: Self.alertTemperatureWidth, alignment: .leading)
+            SoundPicker(level: level, sound: sound)
+            Button { Alerter.playAlert(level, sound: sound.wrappedValue) } label: {
+                Image(systemName: "play.circle").font(.system(size: 17))
+            }
+            .buttonStyle(.borderless)
+            .foregroundStyle(.secondary)
+            .accessibilityLabel("Play")
+        }
+    }
+
+    private var dockSettings: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("Temperature unit")
+                Picker("Temperature unit", selection: bind(\.temperatureUnit)) {
+                    ForEach(TemperatureUnit.allCases) { Text($0.rawValue).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .fixedSize()
+            }
+            Toggle("Show in dock", isOn: bind(\.showInDock))
+            Toggle("Open at login", isOn: Binding(get: { monitor.openAtLogin }, set: { monitor.openAtLogin = $0 }))
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func fanSlider(_ f: Fan) -> some View {
+        let value = Binding(get: { monitor.fixedRPM[f.index] ?? f.rpm.rounded() },
+                            set: { monitor.fixedRPM[f.index] = $0 })
+        return VStack(spacing: 2) {
+            Slider(value: value, in: f.minRPM...max(f.maxRPM, f.minRPM + 1), step: 100) { editing in
+                if !editing { monitor.applyFanMode() }
+            }
+            HStack {
+                Text("\(Int(f.minRPM))")
+                Spacer()
+                Text("\(Int(value.wrappedValue)) rpm").foregroundStyle(.primary)
+                Spacer()
+                Text("\(Int(f.maxRPM))")
+            }
+            .font(.caption.monospacedDigit())
+            .foregroundStyle(.secondary)
+        }
+    }
+
+}
+
+/// Shows the sound menu of one alert level. Choosing a sound plays it.
+struct SoundPicker: View {
+    let level: AlertLevel
+    let sound: Binding<String>
+
+    var body: some View {
+        StretchPopUp(items: [Alerter.noSound] + Alerter.sounds, selection: sound)
+            .onChange(of: sound.wrappedValue) { Alerter.playAlert(level, sound: sound.wrappedValue) }
+    }
+}
+
+/// A bar filled from 20°C to 100°C.
+struct HeatBar: View {
+    let celsius: Double
+    let color: Color
+
+    var body: some View {
+        let fraction = min(1, max(0, (celsius - 20) / 80))
+        GeometryReader { g in
+            ZStack(alignment: .leading) {
+                RoundedRectangle(cornerRadius: 2).fill(Color.secondary.opacity(0.2))
+                RoundedRectangle(cornerRadius: 2).fill(color.opacity(0.8)).frame(width: g.size.width * fraction)
+            }
+        }
+        .frame(height: 6)
+    }
+}
+
+/// A bar from the fan's min to max speed, filled up to the current speed.
+struct RPMBar: View {
+    let rpm: Double
+    let min: Double
+    let max: Double
+
+    var body: some View {
+        let fraction = max > min ? Swift.min(1, Swift.max(0, (rpm - min) / (max - min))) : 0
+        VStack(spacing: 2) {
+            GeometryReader { g in
+                ZStack(alignment: .leading) {
+                    RoundedRectangle(cornerRadius: 2).fill(Color.secondary.opacity(0.2))
+                    RoundedRectangle(cornerRadius: 2).fill(Color.accentColor).frame(width: g.size.width * fraction)
+                }
+            }
+            .frame(height: 6)
+            .padding(.top, 6)
+            HStack {
+                Text("\(Int(min))")
+                Spacer()
+                Text("\(Int(rpm)) rpm").foregroundStyle(.primary)
+                Spacer()
+                Text("\(Int(max))")
+            }
+            .font(.caption.monospacedDigit())
+            .foregroundStyle(.secondary)
+        }
+    }
+}
+
+/// An info icon that shows a short text when clicked. Tooltips do not appear in a menu bar popover.
+struct InfoButton: View {
+    let text: String
+    /// An optional button under the text, as a title and an action.
+    var button: (title: String, action: () -> Void)?
+    @State private var isShown = false
+
+    var body: some View {
+        Button { isShown.toggle() } label: {
+            Image(systemName: "info.circle").foregroundStyle(.secondary)
+        }
+        .buttonStyle(.borderless)
+        .popover(isPresented: $isShown, arrowEdge: .bottom) {
+            VStack(alignment: .leading, spacing: 10) {
+                Text(text)
+                    .font(.callout)
+                    .fixedSize(horizontal: false, vertical: true)
+                if let button {
+                    Button(button.title) {
+                        isShown = false
+                        button.action()
+                    }
+                }
+            }
+            .frame(width: 260, alignment: .leading)
+            .padding(12)
+        }
+    }
+}
+
+/// One fan icon with its speed percent for each fan, in order from left to right.
+struct FanRow: View {
+    let fans: [Fan]
+
+    var body: some View {
+        HStack(spacing: 24) {
+            ForEach(fans) { f in
+                HStack(spacing: 6) {
+                    Image(systemName: "fan.fill").font(.system(size: 18)).foregroundStyle(.secondary)
+                    Text(formatPercent(f.maxRPM > 0 ? min(100, f.rpm / f.maxRPM * 100) : 0))
+                        .font(.title3.monospacedDigit())
+                        .frame(width: 52, alignment: .leading)  // fits "100%", so the next fan does not move
+                }
+            }
+        }
+    }
+}

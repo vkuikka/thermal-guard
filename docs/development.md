@@ -1,0 +1,157 @@
+# Development
+
+## Build and test
+
+```sh
+./build.sh            # builds dist/Thermal Guard.app
+./build.sh --install  # also copies it to ~/Applications and opens it
+swift test            # tests for the alert rules, fan modes, the fan curve and SMC reads
+```
+
+## Folders
+
+- `Sources/SMC`: C code that reads and writes SMC keys.
+- `Sources/CPUSpeed`: C code that measures the CPU clock speed and reads the macOS speed limit.
+- `Sources/ThermalGuardCore`: sensors, the macOS heat level, the alert rules and the fan curve.
+- `Sources/ThermalGuard`: the app.
+- `Sources/tg-helper`: the root helper for fan speed. The app installs it to `/usr/local/libexec/thermal-guard-helper` with a sudoers rule in `/etc/sudoers.d/thermal-guard`.
+- `Sources/tg-probe`: lists SMC keys. `swift run tg-probe T` lists the temperature keys.
+
+## Popover
+
+The popover has four tabs. The app makes the page of each tab 2 seconds after launch and keeps it. So a tab opens in about 20 to 60 ms. If a tab is opened before its page is made, gray blocks show in its place for a moment. A hidden page and a closed popover do not redraw on new readings. A page that is shown again first appears as it was and gets the new readings 30 ms later.
+
+## Readings and CPU use
+
+Sensor reads, `ps` and the fan helper are on background queues. They never block the popover. The app reads the CPU temperature every 2 seconds. While the popover is closed, it measures the CPU speed and reads the fans only every 10 seconds. With the popover closed, the app uses less than 0.5% of one core.
+
+The Apps tab adds up all processes of an app. For example, Chrome and its helpers count as one app. 100% means that all cores are fully busy. One `ps` reading takes about 200 ms. So the app updates the list only while the Apps tab is open (every 4 seconds). For Python, Node and similar programs, the list shows the script and its folder.
+
+## CPU speed
+
+The app measures the clock speed that one CPU core reaches. It uses a short loop that takes about 11 ms and needs no admin rights. A shorter loop reads too low, because an idle core needs time to reach full speed. One reading is noisy. The app shows the highest reading from the last 30 seconds.
+
+100% is the top speed that the CPU reaches when its temperature is below 60°C. The app learns this value by itself and saves it. Until then, 100% is the CPU's top turbo speed (3.8 GHz on an i5-1038NG7). On that CPU the learned value is about 3.3 GHz. The CPU reaches 3.8 GHz only when one core is busy, and other apps keep more cores busy. If macOS sets its own speed limit, the app shows that too.
+
+About This Mac shows 2 GHz. That is the base speed. The CPU can keep this speed with all cores busy for a long time.
+
+## Alerts
+
+| Alert | Condition | Actions |
+|---|---|---|
+| Warning | The CPU is at 90°C or more for 5 s, or the macOS heat level is High. | It shows a notification, plays the warning sound once and bounces the dock icon. |
+| Critical | The CPU is at 98°C or more for 5 s, or the macOS heat level is Maximum. | It shows a notification, plays the critical sound once and opens the popover. |
+
+While an alert lasts, the app repeats it every 3 minutes. While the alert sound plays, the menu bar item blinks. "Fans to max at" keeps the fans at max until the alert ends. The app stores all temperatures in °C and converts them only for display.
+
+## macOS heat level
+
+The heat level says how hot macOS thinks the Mac is. Apple calls it "thermal pressure", and crash reports record it as `thermalPressureLevel`. The level is a warning, not a measured slowdown. The CPU speed shows the actual slowdown.
+
+| Heat level | Name in crash reports | Meaning |
+|---|---|---|
+| Normal | nominal | The Mac is not hot. |
+| Raised | moderate | The Mac is warmer than normal. macOS may start to lower the CPU speed. |
+| High | heavy | macOS lowers the CPU speed to cool the Mac. |
+| Maximum | trapping | macOS lowers the CPU speed a lot to cool the Mac. |
+| Overheated | sleeping | macOS puts the Mac to sleep to cool it. |
+
+## Fan curve
+
+The curve has 4 points. Between two points the speed is a straight line. 0% is the lowest speed of each fan and 100% the highest. Ramp up is the time from the lowest to the highest speed, 4 s by default. Ramp down is the time back, 20 s by default. The app calls the helper only when the speed of a fan changes by 50 rpm or more. When the app quits, it sets the fans to Auto. This also happens on `kill`. On launch, the app sets the saved mode again.
+
+## Fan helper
+
+macOS does not let normal apps change the fan speed. "Allow fan control" in Settings asks for the admin password once and installs a helper with admin rights. The helper can set the fans to Auto, set them to Max, set a speed for one fan, and check that it works. It can do nothing else.
+
+- The helper is `/usr/local/libexec/thermal-guard-helper`.
+- The rule in `/etc/sudoers.d/thermal-guard` lets the app use the helper without a password.
+- If the app crashes, the fans keep their last speed. They change again when the app starts or the Mac restarts.
+- "Stop allowing fan control" removes both files. If the app is already gone, remove them with:
+
+```sh
+sudo rm /usr/local/libexec/thermal-guard-helper /etc/sudoers.d/thermal-guard
+```
+
+`defaults delete com.vkuikka.thermalguard` removes the settings of the app.
+
+## CPU use of the speed reading
+
+The CPU speed reading keeps one core busy for about 11 ms every 2 seconds while the popover is open, and every 10 seconds while it is closed.
+
+## Options for testing
+
+Print each reading, each fan speed that the curve sets and each change of the popover size:
+
+```sh
+~/Applications/"Thermal Guard.app"/Contents/MacOS/ThermalGuard --log
+```
+
+Test the alerts without heating the Mac:
+
+```sh
+open -n ~/Applications/"Thermal Guard.app" --args --simulate-cpu 99
+open -n ~/Applications/"Thermal Guard.app" --args --test-alert   # plays the warning alert after 2 s
+```
+
+Measure the tab switch times. For each switch it prints the time until the screen changes and the time until the page is shown:
+
+```sh
+~/Applications/"Thermal Guard.app"/Contents/MacOS/ThermalGuard --bench-tabs
+```
+
+| Option | Effect |
+|---|---|
+| `--tab Sensors` | Opens the popover on that tab. |
+| `--open-later Sensors` | Opens the popover 5 s after launch, when the pages are made, and then opens that tab. |
+| `--slow-skeleton` | Shows the gray blocks of a new page for 5 s. Use it with `--no-prebuild`. |
+| `--no-prebuild` | Does not make the pages after launch. |
+| `--preview-curve` | Shows the fan curve chart in every fan mode. |
+| `--demo` | Shows made-up readings, for screenshots. |
+
+## Screenshots
+
+The images in `docs/images` use `--demo`. Demo mode shows made-up readings, apps and a fan curve. It does not read the sensors, change the fans, send alerts or learn the CPU speed.
+
+The app still saves settings that you change in demo mode. To keep your own settings apart, copy the app and give the copy its own bundle ID:
+
+```sh
+cp -R dist/"Thermal Guard.app" /tmp/Demo.app
+/usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier com.vkuikka.thermalguard.demo" /tmp/Demo.app/Contents/Info.plist
+codesign -f -s - /tmp/Demo.app
+open -n /tmp/Demo.app --args --demo --tab Status -fanMode Curve -chartRange 3600
+```
+
+`-fanMode` and `-chartRange` set a setting for this launch only.
+
+## Logo
+
+`scripts/logo.swift` draws the app icon and the banner of the README. `build.sh` draws the app icon with it, and draws it again only when the script changes. The banner is a file in the repo, because GitHub shows it. To draw the banner again:
+
+```sh
+swiftc -O scripts/logo.swift -o /tmp/logo
+/tmp/logo banner docs/images/banner.png
+```
+
+The dock icon that shows the temperature while the app is open is drawn by `DockIcon.swift`.
+
+## Release
+
+`scripts/release.sh` publishes the version in the file `VERSION`. First it checks that all changes are committed and pushed, and that the release does not exist yet. Then it:
+
+1. runs `./build.sh --release`. This signs the app with the Developer ID certificate in the keychain, sends it to Apple for notarization and makes `dist/ThermalGuard-<version>.zip`.
+2. makes the GitHub release `v<version>` with the zip.
+3. writes `scripts/thermal-guard.rb` with the new version and sha256 to `Casks/thermal-guard.rb` in the tap repo `vkuikka/homebrew-tap`, and pushes it.
+
+Users then install the app with `brew install --cask vkuikka/tap/thermal-guard`.
+
+### Setup on a new Mac
+
+The Mac needs Xcode, `gh` logged in to GitHub, and these two things:
+
+- **The Developer ID certificate** "Developer ID Application: VILLE KUIKKA (6NLK95X5V5)". It expires on 5 January 2028. Apps signed before that keep opening after it. To make a new one, make a certificate signing request with `openssl req`. Upload it at developer.apple.com under Certificates. Then import the downloaded .cer and the private key with `security import`. Only the Account Holder can do this, and Xcode may refuse it even then. On the Mac that has the certificate, open Keychain Access, select "Developer ID Application" under My Certificates, and export it as a .p12 file with a password. Open the file on the new Mac.
+- **The notarytool profile `thermal-guard`.** It uses an App Store Connect API key and needs no Apple ID or password. Make the key in App Store Connect, under Users and Access, Integrations, Team Keys, with the Developer role. Download the .p8 file, which can be downloaded only once. Then:
+
+  ```sh
+  xcrun notarytool store-credentials thermal-guard --key <AuthKey_XXXX.p8> --key-id <key ID> --issuer <issuer ID>
+  ```
