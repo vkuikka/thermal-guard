@@ -380,10 +380,34 @@ final class Monitor: ObservableObject {
         }
     }
 
+    /// True when the app has no saved settings yet, that is, on the first launch of a new install. Read before the
+    /// app saves anything.
+    private let isNewInstall = Bundle.main.bundleIdentifier
+        .flatMap { UserDefaults.standard.persistentDomain(forName: $0) }?.isEmpty ?? true
+
+    /// Homebrew installs the app to /Applications and `build.sh --install` to ~/Applications. Copies in other
+    /// folders, such as dist/, are for testing.
+    private static var isInApplicationsFolder: Bool {
+        let folder = Bundle.main.bundleURL.deletingLastPathComponent().standardizedFileURL.path
+        let home = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Applications").path
+        return folder == "/Applications" || folder == home
+    }
+
+    /// On the first launch of a new install from an Applications folder, the app turns Open at login on.
+    /// An install with settings from an older version keeps its setting, because the user may have turned it off.
     private func readOpenAtLogin() {
+        let turnOn = isNewInstall && !Demo.isOn && Self.isInApplicationsFolder
+        // With a saved setting, the next launch does not count as a new install.
+        if turnOn { UserDefaults.standard.set(true, forKey: "openAtLoginByDefault") }
         DispatchQueue.global(qos: .utility).async {
+            if turnOn { try? SMAppService.mainApp.register() }
             let on = SMAppService.mainApp.status == .enabled
-            DispatchQueue.main.async { MainActor.assumeIsolated { self.openAtLoginSaved = on } }
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    self.openAtLoginSaved = on
+                    if self.logReadings { print("open at login: \(on ? "on" : "off")"); fflush(stdout) }
+                }
+            }
         }
     }
 

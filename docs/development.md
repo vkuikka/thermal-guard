@@ -77,6 +77,10 @@ sudo rm /usr/local/libexec/thermal-guard-helper /etc/sudoers.d/thermal-guard
 
 `defaults delete com.vkuikka.thermalguard` removes the settings of the app.
 
+## Open at login
+
+A new install opens at login. On the first launch from /Applications or ~/Applications, if the app has no saved settings, it turns Open at login on. macOS then shows a notification that it added a login item. An install with settings from an older version keeps its setting, because the user may have turned it off. A copy in another folder, such as `dist/`, does not turn it on. After `defaults delete com.vkuikka.thermalguard`, the next launch counts as a new install. With `--log`, the app prints whether Open at login is on.
+
 ## Apple silicon
 
 The SMC of a Mac with Apple silicon has other temperature keys than an Intel Mac, and they differ between chips. There are many sensors for each part. The app shows the hottest one of each group:
