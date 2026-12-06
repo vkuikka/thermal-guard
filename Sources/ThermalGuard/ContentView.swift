@@ -244,7 +244,7 @@ struct ContentView: View {
 
     private var speedCaption: String {
         if !CPUSpeed.learnsTopSpeed {
-            var text = "Highest speed of the performance cores in the last 30 s, as macOS counts it."
+            var text = "Highest speed of the \(SMCReader.fastestCoreName.lowercased()) cores in the last 30 s, as macOS counts it."
             if let max = CPUSpeed.maxGHz { text += " 100% is the top speed of the chip, \(String(format: "%.2f", max)) GHz." }
             text += " With only light work the cores can stay slower, so a low number does not always mean heat."
             if ProcessInfo.processInfo.isLowPowerModeEnabled { text += " Low Power Mode is on. It lowers the top speed." }
@@ -347,7 +347,7 @@ struct ContentView: View {
         let byKey = Dictionary(monitor.snapshot.sensors.map { ($0.key, $0) }, uniquingKeysWith: { a, _ in a })
         // On Apple silicon, a group of cores without a reading is off: macOS turns off idle cores.
         let cores: [(name: String, celsius: Double?)] = SMCReader.isAppleSilicon
-            ? [("Performance cores", "Pcores"), ("Efficiency cores", "Ecores")].filter { SMCReader.hasGroup($0.1) }
+            ? [("\(SMCReader.fastestCoreName) cores", "Pcores"), ("Efficiency cores", "Ecores")].filter { SMCReader.hasGroup($0.1) }
                 .map { name, key in (name, byKey[key]?.celsius) }
             : (1...8).compactMap { i in byKey["TC\(i)C"].map { ("Core \(i)", $0.celsius) } }
         VStack(alignment: .leading, spacing: 14) {
@@ -378,10 +378,19 @@ struct ContentView: View {
                 }
                 .padding(4)
             } label: { Label("CPU", systemImage: "cpu") }
-            GroupBox { sensorRows(["TCGC", "GPU", "TM0P", "TPCD", "TH0a", "TW0P"], byKey).padding(4) }
+            GroupBox { sensorRows(["TCGC", "GPU", "TM0P", "Memory", "TPCD", "TH0a", "TW0P"], byKey).padding(4) }
                 label: { Label("Chips", systemImage: "memorychip") }
             GroupBox { sensorRows(["TB0T", "Ts0P", "TA0V", "TaLP", "TaRF"], byKey).padding(4) }
                 label: { Label("Case", systemImage: "laptopcomputer") }
+            let more = ["Heatsink", "TCHP", "TPDX", "TaLT", "TaRT", "TAOL"]
+            if more.contains(where: { byKey[$0] != nil }) {
+                GroupBox { sensorRows(more, byKey).padding(4) } label: {
+                    HStack(spacing: 6) {
+                        Label("More sensors", systemImage: "thermometer.medium")
+                        InfoButton(text: "Apple does not say what each sensor measures. These names are from tables that other people made, and they were not checked on a Mac like this one.")
+                    }
+                }
+            }
         }
     }
 
@@ -400,6 +409,13 @@ struct ContentView: View {
         "TA0V": ("Ambient air", "wind"),
         "TaLP": ("Airflow left", "wind"),
         "TaRF": ("Airflow right", "wind"),
+        "Memory": ("Memory", "memorychip"),
+        "Heatsink": ("Heatsink", "square.stack.3d.up"),
+        "TCHP": ("Charger", "powerplug"),
+        "TPDX": ("Power delivery chips", "bolt"),
+        "TaLT": ("Thunderbolt left", "cable.connector"),
+        "TaRT": ("Thunderbolt right", "cable.connector"),
+        "TAOL": ("Ambient air", "wind"),
     ]
 
     private func sensorRows(_ keys: [String], _ byKey: [String: Sensor]) -> some View {

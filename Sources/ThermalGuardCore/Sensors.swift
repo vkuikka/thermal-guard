@@ -120,8 +120,6 @@ public enum CPUSpeed {
 }
 
 /// SMC temperature keys with known meaning on Intel MacBook Pros. Order is display order.
-/// On Apple silicon the SMC has the keys of the SSD, the battery, Wi-Fi and the palm rest too. The two air keys are
-/// only on Apple silicon. Their names are from the Stats app (github.com/exelban/stats).
 public let knownSensors: [(key: String, name: String)] = [
     ("TCXC", "CPU die"),
     ("TC1C", "CPU core 1"), ("TC2C", "CPU core 2"), ("TC3C", "CPU core 3"), ("TC4C", "CPU core 4"),
@@ -135,8 +133,22 @@ public let knownSensors: [(key: String, name: String)] = [
     ("TW0P", "Wi-Fi"),
     ("Ts0P", "Palm rest"),
     ("TA0V", "Ambient"),
+]
+
+/// SMC temperature keys with one sensor each on Apple silicon. Apple does not say what the keys measure. The names
+/// are from the tables of Asahi Linux, Stats and iSMC. docs/development.md lists which names were checked.
+public let appleSiliconSensors: [(key: String, name: String)] = [
+    ("TH0a", "SSD"),
+    ("TW0P", "Wi-Fi"),
+    ("TB0T", "Battery"),
+    ("Ts0P", "Palm rest"),
     ("TaLP", "Airflow left"),
     ("TaRF", "Airflow right"),
+    ("TCHP", "Charger"),
+    ("TPDX", "Power delivery chips"),
+    ("TaLT", "Thunderbolt left"),
+    ("TaRT", "Thunderbolt right"),
+    ("TAOL", "Ambient"),
 ]
 
 /// On Apple silicon the SMC has many sensors for each part, and the keys differ between chips. The app shows the
@@ -146,6 +158,8 @@ public let sensorGroups: [(key: String, name: String)] = [
     ("Pcores", "Performance cores"),
     ("Ecores", "Efficiency cores"),
     ("GPU", "GPU"),
+    ("Memory", "Memory"),
+    ("Heatsink", "Heatsink"),
 ]
 
 public enum SMCReader {
@@ -228,30 +242,37 @@ public enum SMCReader {
         return groupKeys(all.filter { $0.hasPrefix("T") && type($0) == "flt " }, chip: chipName)
     }()
 
-    /// The keys of each sensor group, from the temperature keys of the SMC and the chip name. On an M2 Pro, the keys
-    /// that start with "Tp" are on the performance cores, "Te" on the efficiency cores and "Tg" on the GPU. The M4
-    /// uses the same prefixes. The M1 and the M3 differ. Their keys are from the Stats app (github.com/exelban/stats)
-    /// and were not checked on those chips.
+    /// The keys of each sensor group, from the temperature keys of the SMC and the chip name. On M1 to M6, keys that
+    /// start with "Tp" are on the fastest cores, "Te" on the efficiency cores, "Tg" on the GPU and "Th0" on the
+    /// heatsink. The exceptions are the M1, where two "Tp" keys are on the efficiency cores, and the memory keys,
+    /// which only the M1 and the M4 have. On the M5 the "Tm" keys are on cores, not memory.
     static func groupKeys(_ keys: [String], chip: String) -> [String: [String]] {
         let words = chip.split(separator: " ")
         var p = keys.filter { $0.hasPrefix("Tp") }
         var e = keys.filter { $0.hasPrefix("Te") }
-        var gpu = keys.filter { $0.hasPrefix("Tg") }
+        var memory: [String] = []
         if words.contains("M1") {
-            // Two of the "Tp" keys are on the efficiency cores.
             let m1E = ["Tp09", "Tp0T"]
             e = keys.filter(m1E.contains)
             p.removeAll(where: m1E.contains)
-        } else if words.contains("M3") {
-            // The keys of the performance cores and the GPU start with "Tf". On an M2 Pro some other "Tf" keys read
-            // about 90 at idle and are not temperatures, so the app uses only these keys.
-            let m3P = ["Tf04", "Tf09", "Tf0A", "Tf0B", "Tf0D", "Tf0E", "Tf44", "Tf49", "Tf4A", "Tf4B", "Tf4D", "Tf4E"]
-            let m3GPU = ["Tf14", "Tf18", "Tf19", "Tf1A", "Tf24", "Tf28", "Tf29", "Tf2A"]
-            p = keys.filter(m3P.contains)
-            gpu = keys.filter(m3GPU.contains)
+            memory = keys.filter(["Tm02", "Tm06", "Tm08", "Tm09"].contains)
+        } else if words.contains("M4") {
+            memory = keys.filter(["Tm0p", "Tm1p", "Tm2p"].contains)
         }
-        return ["CPU": p + e, "Pcores": p, "Ecores": e, "GPU": gpu]
+        return ["CPU": p + e, "Pcores": p, "Ecores": e, "GPU": keys.filter { $0.hasPrefix("Tg") },
+                "Memory": memory, "Heatsink": keys.filter { $0.hasPrefix("Th0") }]
     }
+
+    /// The name that macOS gives the fastest cores: "Performance" on M1 to M4. Apple calls them "Super" on some later
+    /// chips.
+    public static let fastestCoreName: String = {
+        var size = 0
+        guard sysctlbyname("hw.perflevel0.name", nil, &size, nil, 0) == 0, size > 0 else { return "Performance" }
+        var buf = [CChar](repeating: 0, count: size)
+        guard sysctlbyname("hw.perflevel0.name", &buf, &size, nil, 0) == 0 else { return "Performance" }
+        let name = String(cString: buf)
+        return name.isEmpty ? "Performance" : name
+    }()
 
     /// A core that is not in use can give a value that is not a temperature. On an M2 Pro these values are
     /// below 10 °C. So only readings from 15 °C count.
@@ -275,7 +296,7 @@ public enum SMCReader {
     }
 
     public static func sensors() -> [Sensor] {
-        sensorGroups.compactMap { groupSensor($0.key) } + knownSensors.compactMap { s in
+        sensorGroups.compactMap { groupSensor($0.key) } + (isAppleSilicon ? appleSiliconSensors : knownSensors).compactMap { s in
             guard let c = double(s.key), c > 0, c < 130 else { return nil }
             return Sensor(key: s.key, name: s.name, celsius: c)
         }

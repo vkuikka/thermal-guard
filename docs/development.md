@@ -91,25 +91,52 @@ A new install opens at login. On the first launch from /Applications or ~/Applic
 
 ## Apple silicon
 
-The SMC of a Mac with Apple silicon has other temperature keys than an Intel Mac, and they differ between chips. The SMC does not say what a key measures. There are many sensors for each part. The app shows the hottest one of each group:
+The SMC of a Mac with Apple silicon has other temperature keys than an Intel Mac, and they differ between chips. Apple does not say what a key measures. The names in the app are from three tables that other people made, and from tests on an M2 Pro:
 
-| Sensor | SMC keys |
-|---|---|
-| Performance cores | float keys that start with `Tp` |
-| Efficiency cores | float keys that start with `Te` |
-| CPU | the keys of both groups above |
-| GPU | float keys that start with `Tg` |
+- Asahi Linux, the Linux port for Apple silicon. Its device tree files `arch/arm64/boot/dts/apple/hwmon-*.dtsi` name a few keys. License GPL-2.0 or MIT.
+- Stats (github.com/exelban/stats), `Modules/Sensors/values.swift`. License MIT.
+- iSMC (github.com/dkorunic/iSMC), `src/temp.txt`. It has about 2000 keys for M1 to M6, from SMC dumps of many Macs. License GPL-3.0, so the app does not copy the table. The app uses it only to check the names.
 
-These prefixes were checked on an M2 Pro: with 8 busy threads all 54 `Tp` keys went from below 10 to 35 to 51 °C, and with threads on the efficiency cores only (`taskpolicy -b`), they stayed below 10. The Stats app (github.com/exelban/stats) uses the same prefixes for the M4. It lists other keys for the M1 and the M3, and the app uses those there (`SMCReader.groupKeys`). They were not checked on those chips:
+There are many sensors for each part. The app shows the hottest one of each group (`SMCReader.groupKeys`):
 
-- M1: `Tp09` and `Tp0T` are on the efficiency cores. The other `Tp` keys are on the performance cores.
-- M3: the performance cores and the GPU have keys that start with `Tf`. On an M2 Pro, `Tf06`, `Tf16` and `Tf26` read 88 to 97 at idle and are not temperatures, so for the M3 the app uses only the keys that Stats lists.
+| Sensor | SMC keys | Checked on an M2 Pro |
+|---|---|---|
+| Performance cores | float keys that start with `Tp` | yes |
+| Efficiency cores | float keys that start with `Te` | yes |
+| CPU | the keys of both groups above | yes |
+| GPU | float keys that start with `Tg` | yes |
+| Heatsink | float keys that start with `Th0` | rises with load |
+| Memory | M1: `Tm02`, `Tm06`, `Tm08`, `Tm09`. M4: `Tm0p`, `Tm1p`, `Tm2p` | no keys on an M2 Pro |
+
+The tests on the M2 Pro:
+
+- With 8 busy threads, all 54 `Tp` keys went from below 10 to 35 to 51 °C. With threads on the efficiency cores only (`taskpolicy -b`), they stayed below 10.
+- With a Metal compute load, the `Tg` keys went from 38 to 51 °C and dropped again within a few seconds after the load. The `Th0` keys went from 34 to 39 °C.
+- Writing 18 GB raised `TH0a` and `TH0x` from 27.6 to 30.1 °C. `Ts0P` stayed at 27.1 °C, so it is not the SSD controller that iSMC names. The app keeps the Intel name, palm rest.
+
+The tables agree on the prefixes for M1 to M6, with two exceptions. On the M1, `Tp09` and `Tp0T` are on the efficiency cores (Stats and iSMC). Memory keys are only on the M1 and the M4 (Stats and iSMC). On the M5 the `Tm` keys are on cores. On the M5 and M6, `Tp` covers the super cores and some performance cores. Stats lists `Tf` keys for the performance cores and the GPU of the M3. iSMC and smctemp (github.com/narugit/smctemp) use `Tp` and `Tg` there, and iSMC calls the `Tf` keys the chip's fabric. On the M2 Pro, `Tf06`, `Tf16` and `Tf26` read 88 to 97 at idle and are not temperatures. So the app uses `Tp` and `Tg` on the M3.
+
+The label of the fastest cores is the name that macOS gives them (`hw.perflevel0.name`): "Performance" on M1 to M4.
 
 The speed steps of the cores do not need a list for each chip (see "CPU speed").
 
 The app lists the SMC keys once, at launch. On an M2 Pro there are about 2200 keys, and this takes about 0.4 s. A core that is off gives 0 or a value below 10 °C, so the app counts only readings from 15 °C. So the CPU temperature is the hottest core that is on. On an idle M2 Pro it changes between about 42 °C, when only the efficiency cores are on, and 50 °C. The alerts and the fan curve use this temperature. When all performance cores are off, the Sensors tab shows "Off" for them.
 
-The SSD, battery, Wi-Fi and palm rest have the same keys as on Intel. `TaLP` and `TaRF` are "Airflow left" and "Airflow right" in Stats. On an M2 Pro they read a few degrees above the palm rest.
+Single keys (`appleSiliconSensors`):
+
+| Key | Name | Source |
+|---|---|---|
+| `TH0a` | SSD | Intel name. Rose when writing to the SSD. |
+| `TW0P` | Wi-Fi | Asahi, Stats, iSMC |
+| `TB0T` | Battery | Asahi, iSMC |
+| `Ts0P` | Palm rest | Intel name. Did not change when writing to the SSD. |
+| `TaLP`, `TaRF` | Airflow left and right | Stats, iSMC |
+| `TCHP` | Charger | Asahi ("Charge Regulator Temp"). iSMC calls it a heatpipe. Not checked. |
+| `TPDX` | Power delivery chips | iSMC ("Power Delivery IC Max"). Not checked. |
+| `TaLT`, `TaRT` | Thunderbolt left and right | iSMC. Not checked. |
+| `TAOL` | Ambient air | iSMC ("Ambient Outside Lid"). The lowest key on an M2 Pro. Not checked. |
+
+The Sensors tab shows the names that are not checked, and the heatsink, under "More sensors". Its info text says that the names may be wrong.
 
 The fans have the same keys as on Intel, and the helper writes `F0Md` and `F0Tg` as on Intel. On an M2 Pro, `F0Md` is 3 while macOS controls the fan, and the fans stop at low temperatures. There `tg-helper max` set both fans to about their max speed within 8 s. `tg-helper auto` writes 0, and macOS then sets 3 again by itself.
 
