@@ -414,11 +414,11 @@ struct ContentView: View {
                 }
                 .padding(4)
             } label: { Label("CPU", systemImage: "cpu") }
-            GroupBox { sensorRows(["TCGC", "GPU", "TM0P", "Memory", "TPCD", "TH0a", "TW0P"], byKey).padding(4) }
+            GroupBox { sensorRows(["TCGC", "GPU", "TM0P", "Memory", "TPCD", "TH0a", "TW0P", "TCHP"], byKey).padding(4) }
                 label: { Label("Chips", systemImage: "memorychip") }
             GroupBox { sensorRows(["TB0T", "Ts0P", "TA0V", "TaLP", "TaRF"], byKey).padding(4) }
                 label: { Label("Case", systemImage: "laptopcomputer") }
-            let more = ["Heatsink", "TCHP", "TPDX", "TaLT", "TaRT", "TAOL"]
+            let more = ["Heatsink", "TPDX", "TaLT", "TaRT", "TAOL"]
             if more.contains(where: { byKey[$0] != nil }) {
                 GroupBox { sensorRows(more, byKey).padding(4) } label: {
                     HStack(spacing: 6) {

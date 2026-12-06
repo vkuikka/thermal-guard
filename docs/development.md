@@ -131,12 +131,12 @@ Single keys (`appleSiliconSensors`):
 | `TB0T` | Battery | Asahi, iSMC |
 | `Ts0P` | Palm rest | Intel name. Did not change when writing to the SSD. |
 | `TaLP`, `TaRF` | Airflow left and right | Stats, iSMC |
-| `TCHP` | Charger | Asahi ("Charge Regulator Temp"). iSMC calls it a heatpipe. Not checked. |
+| `TCHP` | Charger | Asahi ("Charge Regulator Temp"). iSMC calls it a heatpipe. While charging it read 37.5 to 38.9 °C, and 29.6 to 32 °C on battery. |
 | `TPDX` | Power delivery chips | iSMC ("Power Delivery IC Max"). Not checked. |
-| `TaLT`, `TaRT` | Thunderbolt left and right | iSMC. Not checked. |
+| `TaLT`, `TaRT` | Thunderbolt left and right | iSMC. While charging from the left side, `TaLT` rose about 4 °C and `TaRT` about 1 °C. |
 | `TAOL` | Ambient air | iSMC ("Ambient Outside Lid"). The lowest key on an M2 Pro. Not checked. |
 
-The Sensors tab shows the names that are not checked, and the heatsink, under "More sensors". Its info text says that the names may be wrong.
+The Sensors tab shows the heatsink, the power delivery chips, the Thunderbolt keys and the ambient air under "More sensors". Its info text says that the names may be wrong.
 
 The fans have the same keys as on Intel, and the helper writes `F0Md` and `F0Tg` as on Intel. On an M2 Pro, `F0Md` is 3 while macOS controls the fan, and the fans stop at low temperatures. There `tg-helper max` set both fans to about their max speed within 8 s. `tg-helper auto` writes 0, and macOS then sets 3 again by itself.
 
