@@ -12,10 +12,9 @@ Thermal Guard is a menu bar app for macOS. It shows the CPU temperature, warns y
 
 - Shows the CPU temperature in the menu bar.
 - Shows how much heat slows the CPU down.
-- Warns you at 90°C and at 98°C with a notification and a sound. You can change both temperatures.
+- Warns you with a notification and a sound when the CPU gets too hot. You can change the temperatures.
 - Sets the fan speed: Auto, your own fan curve, a fixed speed or Max.
 - Lists all temperature sensors and the apps that use the most CPU.
-- Does not use the network.
 
 ## Install
 
