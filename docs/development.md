@@ -43,7 +43,7 @@ Instead the app reads what the chip reports. A core runs at one of a few speed s
 
 The app shows the highest step that a performance core used in the last 30 seconds. 100% is the top step, 3.504 GHz on an M2 Pro. The app does not learn the top speed as on Intel, because the chip's table gives it. A reading covers all the time since the reading before, so the 10 s between readings while the popover is closed miss nothing. One reading takes about 1 ms.
 
-When macOS lowers the speed to cool the Mac, the cores do not use the top steps, so the number goes down. In Low Power Mode an M2 Pro stops at 2.724 GHz, so the app shows 78% also when the Mac is cool. When the performance cores have only light work for 30 seconds, macOS can keep them at lower steps, and the number is lower too. The info text says both. The drop under heat was not tested on Apple silicon.
+When macOS lowers the speed to cool the Mac, the cores do not use the top steps, so the number goes down. In Low Power Mode an M2 Pro stops at 2.724 GHz, so the app shows 78% also when the Mac is cool. When the performance cores have only light work for 30 seconds, macOS can keep them at lower steps, and the number is lower too. The info text says both. If the performance cores did not run at all in the last 30 seconds, for example when only the efficiency cores have work, the app shows the speed of the efficiency cores in light blue, and the chart line is light blue there. Then 100% is the top step of the efficiency cores, 2.424 GHz on an M2 Pro. In percent of the performance cores' top speed they would show at most 69%, which would look like a slowdown from heat. The app reads both kinds of cores in the same IOReport sample: the channels whose names contain `ECPU` are the efficiency cores. Their table is the one with as many speeds as their steps that is not the table of the performance cores. A chip without efficiency cores shows "--" then. The drop under heat was not tested on Apple silicon.
 
 ## Alerts
 
@@ -159,6 +159,12 @@ Test the alerts without heating the Mac:
 ```sh
 open -n ~/Applications/"Thermal Guard.app" --args --simulate-cpu 99
 open -n ~/Applications/"Thermal Guard.app" --args --test-alert   # plays the warning alert after 2 s
+```
+
+Test the light blue speed of the efficiency cores on a Mac whose performance cores always have some work. From 20 s after launch the app ignores the performance cores, so 30 s later the speed turns light blue:
+
+```sh
+~/Applications/"Thermal Guard.app"/Contents/MacOS/ThermalGuard --simulate-efficiency-cores 20 --tab Status
 ```
 
 Measure the tab switch times. For each switch it prints the time until the screen changes and the time until the page is shown:

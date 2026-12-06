@@ -4,26 +4,46 @@ import CPUSpeed
 
 /// Apple silicon only. A core runs at one of a few speed steps, and macOS counts how long the cores spend at each step.
 /// The chip's power manager ("pmgr" in the I/O Registry) has a table with the speed of each step. The app reads the
-/// fastest cores: the performance cores, or the super cores of an M5.
+/// fastest cores, the performance cores or the super cores of an M5, and the efficiency cores.
 enum SpeedSteps {
+    private static let stepCounts: (fast: Int, efficiency: Int) = {
+        guard SMCReader.isAppleSilicon else { return (0, 0) }
+        let fast = Int(core_states_open())
+        return (fast, fast > 0 ? Int(core_states_efficiency_steps()) : 0)
+    }()
+
+    private static let picked: (fast: [Double]?, efficiency: [Double]?) = stepCounts.fast > 0
+        ? pickTables(tables(), fastSteps: stepCounts.fast, efficiencySteps: stepCounts.efficiency) : (nil, nil)
+
     /// The speed of each step of the fastest cores in GHz, slowest first. Nil if macOS has no step counts, or if no
     /// table has as many steps.
-    static let ghz: [Double]? = {
-        guard SMCReader.isAppleSilicon else { return nil }
-        let count = Int(core_states_open())
-        return count > 0 ? pickTable(tables(), steps: count) : nil
-    }()
+    static let ghz: [Double]? = picked.fast
+
+    /// The same for the efficiency cores. Nil if the chip has none.
+    static let efficiencyGHz: [Double]? = picked.efficiency
+
+    /// The tables of the fastest cores and of the efficiency cores. The table of the efficiency cores is one that is
+    /// not the same as the table of the fastest cores.
+    static func pickTables(_ tables: [[Double]], fastSteps: Int, efficiencySteps: Int)
+        -> (fast: [Double]?, efficiency: [Double]?) {
+        let fast = pickTable(tables, steps: fastSteps)
+        let efficiency = efficiencySteps > 0 ? pickTable(tables.filter { $0 != fast }, steps: efficiencySteps) : nil
+        return (fast, efficiency)
+    }
 
     private static let lock = NSLock()
 
-    /// The highest speed that a fastest core ran at since the last call, in GHz. Nil if none of them ran.
-    static func readGHz() -> Double? {
-        guard let ghz else { return nil }
+    /// The highest speed that a fastest core and an efficiency core ran at since the last call, in GHz. Nil for
+    /// cores that did not run.
+    static func read() -> (fast: Double?, efficiency: Double?) {
+        guard let ghz else { return (nil, nil) }
         lock.lock()
         defer { lock.unlock() }
-        var ticks = [Int64](repeating: 0, count: ghz.count)
-        guard core_states_read(&ticks, Int32(ghz.count)) == 0 else { return nil }
-        return highestGHz(ticks: ticks, steps: ghz)
+        let eSteps = efficiencyGHz ?? []
+        var fast = [Int64](repeating: 0, count: ghz.count)
+        var eff = [Int64](repeating: 0, count: max(1, eSteps.count))
+        guard core_states_read(&fast, Int32(ghz.count), &eff, Int32(eSteps.count)) == 0 else { return (nil, nil) }
+        return (highestGHz(ticks: fast, steps: ghz), highestGHz(ticks: eff, steps: eSteps))
     }
 
     /// The highest step with any time in it.

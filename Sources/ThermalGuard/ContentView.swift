@@ -209,7 +209,8 @@ struct ContentView: View {
                        color: monitor.level == .normal ? .primary : levelColor)
                     .frame(width: 190, alignment: .leading)
                 if monitor.showsSpeed {
-                    metric(symbol: "gauge.with.dots.needle.67percent", value: formatPercent(monitor.cpuSpeedPercent), color: .primary)
+                    metric(symbol: "gauge.with.dots.needle.67percent", value: formatPercent(monitor.cpuSpeedPercent),
+                           color: monitor.speedFromEfficiencyCores ? Self.efficiencyColor : .primary)
                     InfoButton(text: speedCaption).padding(.leading, 6)
                 }
             }
@@ -247,6 +248,11 @@ struct ContentView: View {
             var text = "Highest speed of the \(SMCReader.fastestCoreName.lowercased()) cores in the last 30 s, as macOS counts it."
             if let max = CPUSpeed.maxGHz { text += " 100% is the top speed of the chip, \(String(format: "%.2f", max)) GHz." }
             text += " With only light work the cores can stay slower, so a low number does not always mean heat."
+            if let e = CPUSpeed.efficiencyMaxGHz {
+                text += " If the \(SMCReader.fastestCoreName.lowercased()) cores did not run in the last 30 s, the number is light blue and shows the efficiency cores. Then 100% is their top speed, \(String(format: "%.2f", e)) GHz."
+            } else {
+                text += " If the \(SMCReader.fastestCoreName.lowercased()) cores did not run in the last 30 s, there is no speed to show."
+            }
             if ProcessInfo.processInfo.isLowPowerModeEnabled { text += " Low Power Mode is on. It lowers the top speed." }
             return text
         }
@@ -311,11 +317,41 @@ struct ContentView: View {
         }
     }
 
+    /// The color of the CPU speed while only the efficiency cores run.
+    static let efficiencyColor = Color.cyan
+
+    /// Parts of the speed line. A part ends where the line changes between the performance cores and the efficiency
+    /// cores, or where there is no reading. At a change both parts have the point, so the line has no gap there.
+    private var speedParts: [(id: Int, efficiency: Bool, points: [(date: Date, value: Double)])] {
+        let start = chartStart
+        var parts: [(id: Int, efficiency: Bool, points: [(date: Date, value: Double)])] = []
+        var open = false
+        for s in monitor.history where s.date >= start {
+            guard let v = s.speedPercent else { open = false; continue }
+            let point = (date: s.date, value: v)
+            if open, parts[parts.count - 1].efficiency == s.efficiencyOnly {
+                parts[parts.count - 1].points.append(point)
+            } else {
+                if open { parts[parts.count - 1].points.append(point) }
+                parts.append((parts.count, s.efficiencyOnly, [point]))
+                open = true
+            }
+        }
+        let total = max(1, parts.map(\.points.count).reduce(0, +))
+        return parts.map { p in
+            (p.id, p.efficiency, Downsample.series(p.points, buckets: max(2, 300 * p.points.count / total), keep: .min))
+        }
+    }
+
     private var speedChart: some View {
-        Chart(chartPoints({ $0.speedPercent }, keep: .min), id: \.date) { p in
-            LineMark(x: .value("Time", p.date), y: .value("%", p.value))
-                .interpolationMethod(.monotone)
-                .foregroundStyle(.green)
+        Chart {
+            ForEach(speedParts, id: \.id) { part in
+                ForEach(part.points, id: \.date) { p in
+                    LineMark(x: .value("Time", p.date), y: .value("%", p.value), series: .value("Part", part.id))
+                        .interpolationMethod(.monotone)
+                        .foregroundStyle(part.efficiency ? Self.efficiencyColor : .green)
+                }
+            }
         }
         .chartYScale(domain: 0...100)
         .chartXScale(domain: chartStart...Date())

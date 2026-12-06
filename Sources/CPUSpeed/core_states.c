@@ -16,14 +16,17 @@ int64_t IOReportStateGetResidency(CFDictionaryRef, int32_t);
 static IOReportSubscriptionRef sub;
 static CFMutableDictionaryRef subbed;
 static CFDictionaryRef last;
-static int steps;
+static int fast_steps, efficiency_steps;
 
-// True for a channel of the fastest cores. macOS names them PCPU on all Apple silicon chips so far: "PCPU000" on
-// an M2 Pro and "PACC0_PCPU0" on an M6.
-static bool fastest(CFDictionaryRef ch) {
+static bool named(CFDictionaryRef ch, CFStringRef part) {
     CFStringRef name = IOReportChannelGetChannelName(ch);
-    return name && CFStringFind(name, CFSTR("PCPU"), 0).location != kCFNotFound;
+    return name && CFStringFind(name, part, 0).location != kCFNotFound;
 }
+
+// macOS names the channels of the fastest cores PCPU and of the efficiency cores ECPU on all Apple silicon chips so
+// far: "PCPU000" on an M2 Pro and "PACC0_PCPU0" on an M6.
+static bool fastest(CFDictionaryRef ch) { return named(ch, CFSTR("PCPU")); }
+static bool efficiency(CFDictionaryRef ch) { return named(ch, CFSTR("ECPU")); }
 
 // Index of the first speed step. The states before it are DOWN, IDLE or OFF.
 static int first_step(CFDictionaryRef ch) {
@@ -41,7 +44,7 @@ static CFArrayRef channels(CFDictionaryRef sample) {
 }
 
 int core_states_open(void) {
-    if (sub) return steps;
+    if (sub) return fast_steps;
     CFDictionaryRef ch = IOReportCopyChannelsInGroup(CFSTR("CPU Stats"), CFSTR("CPU Core Performance States"), 0, 0, 0);
     if (!ch) return 0;
     CFMutableDictionaryRef want = CFDictionaryCreateMutableCopy(NULL, 0, ch);
@@ -53,12 +56,27 @@ int core_states_open(void) {
     CFArrayRef a = channels(last);
     for (CFIndex i = 0; a && i < CFArrayGetCount(a); i++) {
         CFDictionaryRef c = CFArrayGetValueAtIndex(a, i);
-        if (fastest(c)) { steps = IOReportStateGetCount(c) - first_step(c); break; }
+        int steps = IOReportStateGetCount(c) - first_step(c);
+        if (fastest(c) && !fast_steps) fast_steps = steps;
+        if (efficiency(c) && !efficiency_steps) efficiency_steps = steps;
     }
-    return steps;
+    return fast_steps;
 }
 
-int core_states_read(int64_t *ticks, int count) {
+int core_states_efficiency_steps(void) { return efficiency_steps; }
+
+// Adds the time per step of the channels that `match` picks to `ticks`.
+static void add(CFArrayRef a, bool (*match)(CFDictionaryRef), int64_t *ticks, int count) {
+    memset(ticks, 0, sizeof(int64_t) * count);
+    for (CFIndex i = 0; a && i < CFArrayGetCount(a); i++) {
+        CFDictionaryRef c = CFArrayGetValueAtIndex(a, i);
+        if (!match(c)) continue;
+        int first = first_step(c), n = IOReportStateGetCount(c);
+        for (int j = first; j < n && j - first < count; j++) ticks[j - first] += IOReportStateGetResidency(c, j);
+    }
+}
+
+int core_states_read(int64_t *fast, int fast_count, int64_t *eff, int eff_count) {
     if (!sub || !last) return -1;
     CFDictionaryRef now = IOReportCreateSamples(sub, subbed, NULL);
     if (!now) return -1;
@@ -66,14 +84,8 @@ int core_states_read(int64_t *ticks, int count) {
     CFRelease(last);
     last = now;
     if (!delta) return -1;
-    memset(ticks, 0, sizeof(int64_t) * count);
-    CFArrayRef a = channels(delta);
-    for (CFIndex i = 0; a && i < CFArrayGetCount(a); i++) {
-        CFDictionaryRef c = CFArrayGetValueAtIndex(a, i);
-        if (!fastest(c)) continue;
-        int first = first_step(c), n = IOReportStateGetCount(c);
-        for (int j = first; j < n && j - first < count; j++) ticks[j - first] += IOReportStateGetResidency(c, j);
-    }
+    add(channels(delta), fastest, fast, fast_count);
+    add(channels(delta), efficiency, eff, eff_count);
     CFRelease(delta);
     return 0;
 }

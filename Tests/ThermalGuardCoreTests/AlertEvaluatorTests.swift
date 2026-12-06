@@ -66,7 +66,11 @@ final class CPUSpeedTests: XCTestCase {
             let max = try XCTUnwrap(CPUSpeed.maxGHz)
             XCTAssertGreaterThan(max, 2)
             XCTAssertLessThan(max, 6)
-            if SMCReader.chipName == "Apple M2 Pro" { XCTAssertEqual(max, 3.504, accuracy: 0.0001) }
+            if SMCReader.chipName == "Apple M2 Pro" {
+                XCTAssertEqual(max, 3.504, accuracy: 0.0001)
+                XCTAssertEqual(SpeedSteps.efficiencyGHz, [0.912, 1.284, 1.752, 2.004, 2.256, 2.424])
+                XCTAssertEqual(CPUSpeed.efficiencyMaxGHz ?? 0, 2.424, accuracy: 0.0001)
+            }
             _ = CPUSpeed.measureGHz()
             // Keeps a few threads busy, so a performance core runs.
             DispatchQueue.concurrentPerform(iterations: 4) { _ in
@@ -75,8 +79,10 @@ final class CPUSpeedTests: XCTestCase {
                 while Date() < end { x &+= 1 }
                 XCTAssertNotEqual(x, 0)
             }
-            let ghz = try XCTUnwrap(CPUSpeed.measureGHz())
+            let r = CPUSpeed.measure()
+            let ghz = try XCTUnwrap(r.ghz)
             XCTAssertTrue(SpeedSteps.ghz?.contains(ghz) ?? false)
+            if let e = r.efficiencyGHz { XCTAssertTrue(SpeedSteps.efficiencyGHz?.contains(e) ?? false) }
             return
         }
         XCTAssertEqual(CPUSpeed.maxGHz, 3.8)  // i5-1038NG7 in the Intel Mac
@@ -84,6 +90,23 @@ final class CPUSpeedTests: XCTestCase {
         XCTAssertGreaterThan(ghz, 0.4)
         XCTAssertLessThan(ghz, 4.0)
         XCTAssertNotNil(CPUSpeed.macOSLimit())
+    }
+}
+
+final class SpeedPercentTests: XCTestCase {
+    func testHighestReadingOfTheLast30Seconds() {
+        let now = Date()
+        let r = [(now.addingTimeInterval(-40), 3.5), (now.addingTimeInterval(-20), 2.7), (now, 1.4)]
+        XCTAssertEqual(CPUSpeed.percent(readings: r, now: now, referenceGHz: 3.5) ?? 0, 2.7 / 3.5 * 100, accuracy: 0.001)
+        XCTAssertEqual(CPUSpeed.percent(readings: [(now, 3.9)], now: now, referenceGHz: 3.5), 100)
+    }
+
+    /// On Apple silicon, when only the efficiency cores ran, there is no reading. An old reading does not count.
+    func testNoSpeedWithoutARecentReading() {
+        let now = Date()
+        XCTAssertNil(CPUSpeed.percent(readings: [], now: now, referenceGHz: 3.5))
+        XCTAssertNil(CPUSpeed.percent(readings: [(now.addingTimeInterval(-31), 3.5)], now: now, referenceGHz: 3.5))
+        XCTAssertNil(CPUSpeed.percent(readings: [(now, 3.5)], now: now, referenceGHz: nil))
     }
 }
 
@@ -105,6 +128,11 @@ final class SpeedStepsTests: XCTestCase {
         let tables = [[0.912, 1.284, 2.256, 2.424], p, [0, 0.444, 1.338, 1.398], [0.552, 0.76, 1.2, 0.4]]
         XCTAssertEqual(SpeedSteps.pickTable(tables, steps: 4), p)
         XCTAssertNil(SpeedSteps.pickTable(tables, steps: 17))
+        // Both kinds of cores with 4 steps. The table of the fastest cores is there twice, as on an M2 Pro.
+        let both = SpeedSteps.pickTables(tables + [p], fastSteps: 4, efficiencySteps: 4)
+        XCTAssertEqual(both.fast, p)
+        XCTAssertEqual(both.efficiency, [0.912, 1.284, 2.256, 2.424])
+        XCTAssertNil(SpeedSteps.pickTables(tables, fastSteps: 4, efficiencySteps: 0).efficiency)
     }
 
     func testHighestStepWithTime() {

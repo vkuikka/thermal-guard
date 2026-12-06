@@ -70,17 +70,20 @@ public struct Snapshot: Equatable, Sendable {
     /// Clock speed in GHz that one core reaches now. On Apple silicon, the highest speed that a performance core
     /// ran at since the reading before.
     public let cpuGHz: Double?
+    /// Apple silicon only: the highest speed that an efficiency core ran at since the reading before.
+    public let efficiencyGHz: Double?
     /// Speed limit that macOS sets, in percent. 100 means no limit.
     public let macOSSpeedLimit: Int?
 
     public init(date: Date, cpuCelsius: Double?, sensors: [Sensor], fans: [Fan], pressure: ThermalPressure,
-                cpuGHz: Double?, macOSSpeedLimit: Int?) {
+                cpuGHz: Double?, efficiencyGHz: Double? = nil, macOSSpeedLimit: Int?) {
         self.date = date
         self.cpuCelsius = cpuCelsius
         self.sensors = sensors
         self.fans = fans
         self.pressure = pressure
         self.cpuGHz = cpuGHz
+        self.efficiencyGHz = efficiencyGHz
         self.macOSSpeedLimit = macOSSpeedLimit
     }
 }
@@ -101,16 +104,39 @@ public enum CPUSpeed {
     /// speed, and the 8 ms loop read from 1.4 to 2.7 GHz while the top speed was 2.7 GHz.
     public static let canMeasure = SMCReader.isAppleSilicon ? SpeedSteps.ghz != nil : true
 
+    /// Apple silicon only: the top speed step of the efficiency cores, 2.424 GHz on an M2 Pro.
+    public static let efficiencyMaxGHz: Double? = SpeedSteps.efficiencyGHz?.last
+
     /// On Intel the app learns the top speed from readings while the CPU is cool. On Apple silicon the chip's table
     /// gives it.
     public static let learnsTopSpeed = !SMCReader.isAppleSilicon
 
+    /// The speed now in GHz. On Apple silicon also the speed of the efficiency cores.
+    public static func measure() -> (ghz: Double?, efficiencyGHz: Double?) {
+        if SMCReader.isAppleSilicon {
+            let r = SpeedSteps.read()
+            return (r.fast, r.efficiency)
+        }
+        return (measureGHz(), nil)
+    }
+
     public static func measureGHz() -> Double? {
-        if SMCReader.isAppleSilicon { return SpeedSteps.readGHz() }
+        if SMCReader.isAppleSilicon { return SpeedSteps.read().fast }
         // The scheduler puts a high-priority thread on a core that runs at full speed.
         var ghz = 0.0
         DispatchQueue.global(qos: .userInteractive).sync { ghz = cpu_measure_ghz() }
         return ghz > 0 ? ghz : nil
+    }
+
+    /// The app shows the highest speed of this many seconds.
+    public static let window: TimeInterval = 30
+
+    /// The highest reading of the last 30 s in percent of `referenceGHz`, at most 100. Nil without a reading in that
+    /// time. On Apple silicon there is no reading while the performance cores do not run.
+    public static func percent(readings: [(date: Date, ghz: Double)], now: Date, referenceGHz: Double?) -> Double? {
+        guard let ref = referenceGHz, ref > 0,
+              let top = readings.filter({ now.timeIntervalSince($0.date) <= window }).map(\.ghz).max() else { return nil }
+        return min(100, top / ref * 100)
     }
 
     public static func macOSLimit() -> Int? {
@@ -316,7 +342,8 @@ public enum SMCReader {
         let cpu = sensors.first { $0.key == cpuKey }?.celsius
             ?? sensors.filter { $0.key.hasPrefix("TC") && $0.key.hasSuffix("C") }.map(\.celsius).max()
             ?? sensors.first { $0.key == "TC0P" }?.celsius
+        let speed: (ghz: Double?, efficiencyGHz: Double?) = measureSpeed ? CPUSpeed.measure() : (nil, nil)
         return Snapshot(date: now, cpuCelsius: cpu, sensors: sensors, fans: knownFans ?? fans(), pressure: .current(),
-                        cpuGHz: measureSpeed ? CPUSpeed.measureGHz() : nil, macOSSpeedLimit: CPUSpeed.macOSLimit())
+                        cpuGHz: speed.ghz, efficiencyGHz: speed.efficiencyGHz, macOSSpeedLimit: CPUSpeed.macOSLimit())
     }
 }

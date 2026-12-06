@@ -17,8 +17,12 @@ int cpu_macos_speed_limit(void);
 // Starts the counting. Returns the number of speed steps of the fastest cores, or 0 if macOS has no counts.
 int core_states_open(void);
 
-// Fills `ticks` with the time that the fastest cores together spent at each speed step since the last call, slowest
-// step first. Time when the cores are idle or off is not counted. Returns 0 on success.
-int core_states_read(int64_t *ticks, int count);
+// The number of speed steps of the efficiency cores, or 0 if the chip has none. Call it after core_states_open.
+int core_states_efficiency_steps(void);
+
+// Fills `fast` with the time that the fastest cores together spent at each speed step since the last call, slowest
+// step first, and `eff` with the same for the efficiency cores. Time when the cores are idle or off is not counted.
+// Returns 0 on success.
+int core_states_read(int64_t *fast, int fast_count, int64_t *eff, int eff_count);
 
 #endif

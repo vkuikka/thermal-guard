@@ -176,7 +176,10 @@ func readingsMenu(monitor: Monitor, target: AnyObject) -> NSMenu {
     m.autoenablesItems = false
     let s = monitor.snapshot
     m.addItem(infoItem("CPU \(formatTemp(monitor.cpu)), macOS heat level \(s.pressure.label)"))
-    if monitor.showsSpeed { m.addItem(infoItem("CPU speed \(formatPercent(monitor.cpuSpeedPercent))")) }
+    if monitor.showsSpeed {
+        let cores = monitor.speedFromEfficiencyCores ? " (efficiency cores)" : ""
+        m.addItem(infoItem("CPU speed \(formatPercent(monitor.cpuSpeedPercent))\(cores)"))
+    }
     for f in s.fans { m.addItem(infoItem("\(Fan.name(index: f.index, count: s.fans.count)): \(Int(f.rpm)) rpm")) }
     if monitor.fans.helperInstalled {
         m.addItem(.separator())
