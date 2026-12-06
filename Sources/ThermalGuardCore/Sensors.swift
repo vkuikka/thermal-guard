@@ -292,17 +292,19 @@ public enum SMCReader {
         return String(cString: buf)
     }()
 
-    /// All temperature keys, on Apple silicon only: 243 on an M2 Pro. The SMC of an M2 Pro has about 2200 keys.
-    /// Listing them takes about 0.4 s, so the app does it once.
-    public static let temperatureKeys: [String] = {
-        guard isAppleSilicon else { return [] }
-        let all = (0..<smc_key_count()).compactMap { i -> String? in
-            var name = [CChar](repeating: 0, count: 5)
-            guard smc_key_at(i, &name) == 0 else { return nil }
-            return String(decoding: name.prefix(4).map { UInt8(bitPattern: $0) }, as: UTF8.self)
-        }
-        return all.filter { $0.hasPrefix("T") && type($0) == "flt " }
-    }()
+    /// All keys of the SMC with their types. The SMC of an M2 Pro has about 2200 keys. Listing them takes about
+    /// 0.4 s, so the app does it once, when it first needs them.
+    static let allKeys: [(key: String, type: String)] = (0..<smc_key_count()).compactMap { i in
+        var name = [CChar](repeating: 0, count: 5)
+        guard smc_key_at(i, &name) == 0 else { return nil }
+        let key = String(decoding: name.prefix(4).map { UInt8(bitPattern: $0) }, as: UTF8.self)
+        return type(key).map { (key, $0) }
+    }
+
+    /// All temperature keys, on Apple silicon only: 243 on an M2 Pro.
+    public static let temperatureKeys: [String] = isAppleSilicon
+        ? allKeys.filter { $0.key.hasPrefix("T") && $0.type == "flt " }.map(\.key)
+        : []
 
     /// Reads all temperature keys. On an M2 Pro it takes about 10 ms. Call it from the queue that reads the SMC.
     public static func temperatures() -> [String: Double] {

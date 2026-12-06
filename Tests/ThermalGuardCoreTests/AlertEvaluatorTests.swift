@@ -173,6 +173,36 @@ final class BatteryTests: XCTestCase {
     }
 }
 
+final class AllSensorsTests: XCTestCase {
+    /// The first letter of an SMC key says what it measures. Of the fan keys, only the speeds count.
+    func testKindOfKey() {
+        XCTAssertEqual(AllSensors.kind(ofKey: "TB0T"), .temperature)
+        XCTAssertEqual(AllSensors.kind(ofKey: "PSTR"), .power)
+        XCTAssertEqual(AllSensors.kind(ofKey: "VD0R"), .voltage)
+        XCTAssertEqual(AllSensors.kind(ofKey: "IPBR"), .current)
+        XCTAssertEqual(AllSensors.kind(ofKey: "F0Ac"), .fan)
+        XCTAssertEqual(AllSensors.kind(ofKey: "F1Mx"), .fan)
+        XCTAssertNil(AllSensors.kind(ofKey: "F0Md"))
+        XCTAssertNil(AllSensors.kind(ofKey: "FNum"))
+        XCTAssertNil(AllSensors.kind(ofKey: "BNum"))
+        XCTAssertNil(AllSensors.kind(ofKey: ""))
+    }
+
+    /// macOS gives each named sensor a location code: four characters in a number.
+    func testLocationCode() {
+        XCTAssertEqual(AllSensors.code(1_414_541_666), "TP1b")
+        XCTAssertEqual(AllSensors.code(1_414_410_350), "TN0n")
+        XCTAssertEqual(AllSensors.code(0), "")
+    }
+
+    /// A key that two rows use lists both, each once.
+    func testCombinesTheRowsOfEachKey() {
+        let c = AllSensors.combine([("Tp01", "CPU"), ("Tp01", "Performance cores"), ("Tp01", "CPU"), ("TB0T", "Battery")])
+        XCTAssertEqual(c["Tp01"], "CPU, Performance cores")
+        XCTAssertEqual(c["TB0T"], "Battery")
+    }
+}
+
 final class NeuralEngineFinderTests: XCTestCase {
     /// Values like those of an M2 Pro: Ta0V and Ta0W give 0 and 9.5 while the Neural Engine is off. The cores give a
     /// temperature in every step, a core sensor turns on only under CPU load, TCMz jumps to 256, and Ta0C turns on

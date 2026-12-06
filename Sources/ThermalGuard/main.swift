@@ -53,6 +53,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if a.contains("--stress-test") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 3) { self.monitor.startStressTest() }
         }
+        // `ThermalGuard --all-sensors` opens the All Sensors window, as Option-clicking the menu bar icon does.
+        if a.contains("--all-sensors") { AllSensorsWindow.shared.show() }
     }
 
     func applicationShouldHandleReopen(_ app: NSApplication, hasVisibleWindows: Bool) -> Bool {

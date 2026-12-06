@@ -70,6 +70,12 @@ final class MenuBarItem: NSObject, NSPopoverDelegate {
     }
 
     @objc func toggle() {
+        // Option-click opens the All Sensors window, a hidden window for people who want every sensor.
+        if NSApp.currentEvent?.modifierFlags.contains(.option) == true {
+            if popover.isShown { popover.performClose(nil) }
+            AllSensorsWindow.shared.show()
+            return
+        }
         if popover.isShown { popover.performClose(nil) } else { show() }
     }
 

@@ -178,6 +178,13 @@ The fans have the same keys as on Intel, and the helper writes `F0Md` and `F0Tg`
 
 `swift run tg-probe T` lists all temperature keys with their values. It works on both kinds of Mac.
 
+### All Sensors window
+
+You open the All Sensors window by Option-clicking the menu bar icon. It is not in the popover, because the values in it are for people who want to see every sensor. While it is open, the app reads all of them every 2 s. On an M2 Pro the app then uses 2% of one core, and after the window closes 0.37% again.
+
+- **Sensors with names from macOS:** on Apple silicon the SMC also publishes temperature sensors as HID services, with names of their own, such as "PMU tdie1", "PMU tdev3", "NAND CH0 temp" and "gas gauge battery". These are Apple's names. The app reads them with the private IOKit functions `IOHIDEventSystemClientCreate` and `IOHIDServiceClientCopyEvent`, as other sensor tools do. Each has a `LocationID`, a number that holds four characters, such as `TP1b`. These are not SMC keys: none of them is in the SMC. An M2 Pro has 63. Two chips there have sensors with the same names and codes but other values, so the window adds " (2)" to the second. No property in the I/O Registry tells the two apart. "PMU tcal" reads 51.85 all the time, so it is probably a calibration value. The same HID system also lists current and voltage sensors, but on an M2 Pro every voltage read about 16,200 and most currents 0 or -1, so the window leaves them out.
+- **SMC keys:** every key whose first letter is T (temperature), P (power), V (voltage) or I (current), and the fan speeds, with the value that the SMC gives: 461 keys on an M2 Pro. Apple does not name them. The window shows which row of the app uses each key.
+
 ## CPU use of the speed reading
 
 On Intel, the CPU speed reading keeps one core busy for about 11 ms every 2 seconds while the popover is open, and every 10 seconds while it is closed. On Apple silicon one reading takes about 1 ms.
@@ -218,6 +225,7 @@ Measure the tab switch times. For each switch it prints the time until the scree
 | `--preview-curve` | Shows the fan curve chart in every fan mode. |
 | `--demo` | Shows made-up readings, for screenshots. |
 | `--stress-test` | Starts the stress test 3 s after launch. With `--log`, the app prints the Neural Engine keys that the test found. |
+| `--all-sensors` | Opens the All Sensors window at launch. |
 
 ## Screenshots
 

@@ -16,6 +16,7 @@ Thermal Guard is a menu bar app for macOS. It shows the CPU temperature, warns y
 - Sets the fan speed: Auto, your own fan curve, a fixed speed or Max.
 - Lists all temperature sensors and the apps that use the most CPU.
 - Shows the power of the CPU, GPU, memory and the whole Mac, and how long the battery lasts. A stress test finds the highest power.
+- Option-click the menu bar icon to see every sensor the app can read, with the names that macOS gives them.
 
 ## Install
 

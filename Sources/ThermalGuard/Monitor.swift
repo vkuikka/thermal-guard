@@ -258,7 +258,8 @@ final class Monitor: ObservableObject {
 
     /// Reads the sensors on a background queue. The SMC code is not thread safe. All reads after
     /// launch use this one queue.
-    private static let readQueue = DispatchQueue(label: "sensor reads", qos: .userInitiated)
+    /// All reads of the SMC go through this queue.
+    static let readQueue = DispatchQueue(label: "sensor reads", qos: .userInitiated)
     private var isReading = false
 
     func tick() {
