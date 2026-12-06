@@ -66,7 +66,9 @@ The stress test on the Power tab finds the highest power of each part. It has 8 
 - **GPU:** a Metal compute kernel that the app compiles from source when the step starts, and a copy of 64 MB in each command buffer, so the memory is busy too. Each command buffer takes a few milliseconds, so the screen still updates.
 - **Neural Engine:** four threads with Vision's image classifier (`VNClassifyImageRequest`) on a 512 x 512 image of noise. On an M2 Pro two threads made the Neural Engine use 1.6 W, the CPU 2.3 W and the memory 0.5 W.
 
-On an M2 Pro in Low Power Mode the test found: CPU 12 W, GPU 17 W, memory 1.3 W, Neural Engine 1.7 W, and a total of 38 W when all ran together. The CPU stayed below 65 °C and the macOS heat level stayed Normal. Low Power Mode lowers the top speed, so the highest power is lower in it. The Power tab says so while it is on.
+On an M2 Pro in Low Power Mode the test found: CPU 12 W, GPU 17 W, memory 1.3 W, Neural Engine 1.7 W, and a total of 38 W when all ran together. The CPU stayed below 65 °C and the macOS heat level stayed Normal. Without Low Power Mode it found CPU 19.6 W, GPU 17.2 W, Neural Engine 2.0 W and a total of 53 W. Low Power Mode lowers the top speed, so the highest power is lower in it. The Power tab says so while it is on.
+
+The test also finds the Neural Engine's temperature sensors (`NeuralEngineFinder`). On Apple silicon, the app reads all temperature keys on each tick of the CPU, GPU and Neural Engine steps: 243 keys on an M2 Pro, in about 10 ms. A key counts when it gives a temperature, 15 to 130 °C, in every reading from 3 s into the Neural Engine step on, and an "off" value, below 15 °C, in every reading of the CPU and GPU steps. The first 3 s are left out because Vision loads its model then. The app needs at least 2 readings of the Neural Engine step, and the Neural Engine must use at least 0.3 W, or it cannot tell. It saves the keys it finds (`neuralEngineKeys` in the settings), and uses them instead of the keys it knows from the chip name. A chip whose Neural Engine sensors give a temperature also while it is off cannot be found this way. On an M2 Pro the test found `Ta0V` and `Ta0W` and no other key, from 2 readings of the Neural Engine step and 8 of the other steps.
 
 The test stops early when the CPU reaches the warning temperature, or when macOS raises the heat level to Raised. On the Intel MacBook Pro that this app was first written on, WindowServer crashed at Raised and High.
 
@@ -164,7 +166,7 @@ Single keys (`appleSiliconSensors`):
 | `TB0T` | Battery | Asahi, iSMC |
 | `Ts0P` | Palm rest | Intel name. Did not change when writing to the SSD. |
 | `TaLP`, `TaRF` | Airflow left and right | Stats, iSMC |
-| `Ta0V`, `Ta0W` | Neural Engine | Not in any table. On an M2 Pro they read 32 to 45 °C only while Vision's image classifier ran on the Neural Engine, and gave the "off" values 0 and 9.5 at other times, also under CPU load and memory copying. The app uses them only on M2 chips. |
+| `Ta0V`, `Ta0W` | Neural Engine | Not in any table. On an M2 Pro they read 32 to 45 °C only while Vision's image classifier ran on the Neural Engine, and gave the "off" values 0 and 9.5 at other times, also under CPU load and memory copying. The app uses them on M2 chips, and on other chips when the stress test finds keys that behave the same way. |
 | `TCHP` | Charger | Asahi ("Charge Regulator Temp"). iSMC calls it a heatpipe. While charging it read 37.5 to 38.9 °C, and 29.6 to 32 °C on battery. |
 | `TPDX` | Power delivery chips | iSMC ("Power Delivery IC Max"). Not checked. |
 | `TaLT`, `TaRT` | Thunderbolt left and right | iSMC. While charging from the left side, `TaLT` rose about 4 °C and `TaRT` about 1 °C. |
@@ -215,7 +217,7 @@ Measure the tab switch times. For each switch it prints the time until the scree
 | `--no-prebuild` | Does not make the pages after launch. |
 | `--preview-curve` | Shows the fan curve chart in every fan mode. |
 | `--demo` | Shows made-up readings, for screenshots. |
-| `--stress-test` | Starts the stress test 3 s after launch. |
+| `--stress-test` | Starts the stress test 3 s after launch. With `--log`, the app prints the Neural Engine keys that the test found. |
 
 ## Screenshots
 

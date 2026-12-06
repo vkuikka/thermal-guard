@@ -173,6 +173,62 @@ final class BatteryTests: XCTestCase {
     }
 }
 
+final class NeuralEngineFinderTests: XCTestCase {
+    /// Values like those of an M2 Pro: Ta0V and Ta0W give 0 and 9.5 while the Neural Engine is off. The cores give a
+    /// temperature in every step, a core sensor turns on only under CPU load, TCMz jumps to 256, and Ta0C turns on
+    /// only in one reading.
+    private func m2ProFinder(neuralWatts: Double = 1.6) -> NeuralEngineFinder {
+        var f = NeuralEngineFinder()
+        for (step, seconds) in [(StressTest.Step.cpu, 0.5), (.cpu, 2.5), (.cpu, 4.5), (.gpu, 0.5), (.gpu, 4.5)] {
+            f.add(["Ta0V": 0, "Ta0W": 9.5, "Tp01": 55, "Tp09": step == .cpu ? 48 : 4, "TCMz": 256, "Ta0C": 0],
+                  step: step, secondsIntoStep: seconds, neuralWatts: 0)
+        }
+        // At 1 s Vision is still loading its model. This reading is not used.
+        f.add(["Ta0V": 0, "Ta0W": 9.5, "Tp01": 50, "Tp09": 4, "TCMz": 40, "Ta0C": 0],
+              step: .neuralEngine, secondsIntoStep: 1, neuralWatts: 0.1)
+        f.add(["Ta0V": 36.2, "Ta0W": 38.9, "Tp01": 50, "Tp09": 4, "TCMz": 40, "Ta0C": 30],
+              step: .neuralEngine, secondsIntoStep: 3.1, neuralWatts: neuralWatts)
+        f.add(["Ta0V": 38.0, "Ta0W": 41.3, "Tp01": 51, "Tp09": 4, "TCMz": 41, "Ta0C": 0],
+              step: .neuralEngine, secondsIntoStep: 5.1, neuralWatts: neuralWatts)
+        // Readings of the last step are not used.
+        f.add(["Ta0V": 45, "Ta0W": 44, "Tp01": 60, "Tp09": 50, "TCMz": 42, "Ta0C": 50],
+              step: .all, secondsIntoStep: 3, neuralWatts: neuralWatts)
+        return f
+    }
+
+    func testFindsTheKeysThatTurnOnOnlyWithTheNeuralEngine() {
+        let f = m2ProFinder()
+        XCTAssertEqual(f.neuralReadings.count, 2)
+        XCTAssertEqual(f.otherReadings.count, 5)
+        XCTAssertEqual(f.keys(), ["Ta0V", "Ta0W"])
+    }
+
+    func testCannotTellWhenTheNeuralEngineDidNotRun() {
+        XCTAssertNil(m2ProFinder(neuralWatts: 0.05).keys())
+    }
+
+    func testCannotTellWithTooFewReadings() {
+        XCTAssertNil(NeuralEngineFinder().keys())
+        var f = NeuralEngineFinder()
+        f.add(["Ta0V": 0], step: .cpu, secondsIntoStep: 1, neuralWatts: 0)
+        f.add(["Ta0V": 38], step: .neuralEngine, secondsIntoStep: 4, neuralWatts: 1.5)
+        XCTAssertNil(f.keys())
+        // A test stopped before the Neural Engine step has no readings of it.
+        var cpuOnly = NeuralEngineFinder()
+        cpuOnly.add(["Ta0V": 0], step: .cpu, secondsIntoStep: 1, neuralWatts: 0)
+        XCTAssertNil(cpuOnly.keys())
+    }
+
+    /// A chip whose Neural Engine sensors always give a temperature: nothing tells them apart, so nothing is found.
+    func testFindsNothingWhenNoKeyTurnsOn() {
+        var f = NeuralEngineFinder()
+        f.add(["Ta0V": 30, "Tp01": 50], step: .cpu, secondsIntoStep: 2, neuralWatts: 0)
+        f.add(["Ta0V": 31, "Tp01": 45], step: .neuralEngine, secondsIntoStep: 3, neuralWatts: 1.5)
+        f.add(["Ta0V": 35, "Tp01": 44], step: .neuralEngine, secondsIntoStep: 5, neuralWatts: 1.5)
+        XCTAssertEqual(f.keys(), [])
+    }
+}
+
 final class StressTestTests: XCTestCase {
     /// With short steps the whole test takes about a second. The app gets each step and then nil.
     func testRunsTheStepsInOrder() {

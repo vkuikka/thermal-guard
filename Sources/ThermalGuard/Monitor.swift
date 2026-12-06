@@ -177,6 +177,10 @@ final class Monitor: ObservableObject {
     @Published private(set) var stressStopReason: String?
     /// True after the first stress test on this Mac.
     @Published private(set) var stressTestDone = UserDefaults.standard.bool(forKey: "stressTestDone")
+    /// What the last stress test found out about the Neural Engine's temperature sensors, or nil.
+    @Published private(set) var stressTestFinding: String?
+    /// Readings of all temperature keys during the stress test, to find the Neural Engine's sensors.
+    private var neuralFinder = NeuralEngineFinder()
     /// Normal top speed, learned from readings while the CPU is cool. Intel only.
     @Published private(set) var speedReference: SpeedReference
     /// The speed that counts as 100%. On Intel, the CPU's top turbo speed until the app has learned the normal top
@@ -205,6 +209,9 @@ final class Monitor: ObservableObject {
         } else {
             powerPeaks = PowerPeaks()
         }
+        // Keys saved on another Mac, for example after a migration, may not be on this one.
+        let neuralKeys = UserDefaults.standard.stringArray(forKey: "neuralEngineKeys") ?? []
+        SMCReader.foundNeuralKeys = neuralKeys.filter(SMCReader.temperatureKeys.contains)
         if let data = UserDefaults.standard.data(forKey: "speedReference"),
            let saved = try? JSONDecoder().decode(SpeedReference.self, from: data) {
             speedReference = saved
@@ -267,12 +274,19 @@ final class Monitor: ObservableObject {
         // reading covers all the time since the reading before, so the 10 s do not miss a speed.
         let full = visible || tickCount % 5 == 0 || stressStep != nil
         let knownFans = full ? nil : snapshot.fans
+        let step = SMCReader.isAppleSilicon ? stressStep : nil
+        let secondsIntoStep = stressStepEnds.map { stressTest.stepSeconds - $0.timeIntervalSinceNow } ?? 0
         Self.readQueue.async {
             let s = SMCReader.snapshot(allSensors: all, measureSpeed: full, fans: knownFans)
+            let temperatures = step == nil ? nil : SMCReader.temperatures()
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
                     self.isReading = false
                     self.apply(s)
+                    if let step, let temperatures, self.stressStep == step {
+                        let watts = s.power.first { $0.part == "Neural Engine" }?.watts
+                        self.neuralFinder.add(temperatures, step: step, secondsIntoStep: secondsIntoStep, neuralWatts: watts)
+                    }
                 }
             }
         }
@@ -364,6 +378,8 @@ final class Monitor: ObservableObject {
     func startStressTest() {
         guard stressStep == nil, !Demo.isOn else { return }
         stressStopReason = nil
+        stressTestFinding = nil
+        neuralFinder = NeuralEngineFinder()
         stressTest.start { [weak self] step in
             MainActor.assumeIsolated { self?.stressStepChanged(step) }
         }
@@ -381,7 +397,29 @@ final class Monitor: ObservableObject {
         if step == nil {
             stressTestDone = true
             UserDefaults.standard.set(true, forKey: "stressTestDone")
+            useNeuralEngineKeys()
         }
+    }
+
+    /// After a stress test, uses the Neural Engine sensors that the test found.
+    private func useNeuralEngineKeys() {
+        guard let keys = neuralFinder.keys() else {
+            if logReadings, SMCReader.isAppleSilicon { print("neural engine keys: readings not enough to tell"); fflush(stdout) }
+            return
+        }
+        if logReadings {
+            print("neural engine keys: \(keys.isEmpty ? "none" : keys.joined(separator: " ")), from \(neuralFinder.neuralReadings.count) + \(neuralFinder.otherReadings.count) readings, \(String(format: "%.2f", neuralFinder.neuralWatts)) W")
+            fflush(stdout)
+        }
+        if keys.isEmpty {
+            if !SMCReader.hasGroup("Neural") { stressTestFinding = "The test found no temperature sensor of the Neural Engine." }
+            return
+        }
+        SMCReader.foundNeuralKeys = keys
+        UserDefaults.standard.set(keys, forKey: "neuralEngineKeys")
+        stressTestFinding = keys.count == 1
+            ? "The test found 1 temperature sensor of the Neural Engine. The Sensors tab shows it."
+            : "The test found \(keys.count) temperature sensors of the Neural Engine. The Sensors tab shows the hotter one."
     }
 
     /// Forgets the highest power values. The current power becomes the new highest.

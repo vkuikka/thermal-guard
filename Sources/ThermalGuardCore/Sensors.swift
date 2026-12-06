@@ -292,17 +292,43 @@ public enum SMCReader {
         return String(cString: buf)
     }()
 
-    /// The keys of each sensor group, on Apple silicon only. The SMC of an M2 Pro has about 2200 keys.
+    /// All temperature keys, on Apple silicon only: 243 on an M2 Pro. The SMC of an M2 Pro has about 2200 keys.
     /// Listing them takes about 0.4 s, so the app does it once.
-    private static let groupKeys: [String: [String]] = {
-        guard isAppleSilicon else { return [:] }
+    public static let temperatureKeys: [String] = {
+        guard isAppleSilicon else { return [] }
         let all = (0..<smc_key_count()).compactMap { i -> String? in
             var name = [CChar](repeating: 0, count: 5)
             guard smc_key_at(i, &name) == 0 else { return nil }
             return String(decoding: name.prefix(4).map { UInt8(bitPattern: $0) }, as: UTF8.self)
         }
-        return groupKeys(all.filter { $0.hasPrefix("T") && type($0) == "flt " }, chip: chipName)
+        return all.filter { $0.hasPrefix("T") && type($0) == "flt " }
     }()
+
+    /// Reads all temperature keys. On an M2 Pro it takes about 10 ms. Call it from the queue that reads the SMC.
+    public static func temperatures() -> [String: Double] {
+        Dictionary(temperatureKeys.compactMap { k in double(k).map { (k, $0) } }, uniquingKeysWith: { a, _ in a })
+    }
+
+    /// The keys of each sensor group, on Apple silicon only.
+    private static let groupKeys: [String: [String]] = groupKeys(temperatureKeys, chip: chipName)
+
+    private static let foundLock = NSLock()
+    private static var found: [String] = []
+    /// The Neural Engine keys that the stress test found on this Mac. When there are any, the app uses them instead
+    /// of the keys that it knows from the chip name.
+    public static var foundNeuralKeys: [String] {
+        get { foundLock.withLock { found } }
+        set { foundLock.withLock { found = newValue } }
+    }
+
+    /// The keys of a sensor group on this Mac.
+    public static func keys(ofGroup group: String) -> [String] {
+        if group == "Neural" {
+            let f = foundNeuralKeys
+            if !f.isEmpty { return f }
+        }
+        return groupKeys[group] ?? []
+    }
 
     /// The keys of each sensor group, from the temperature keys of the SMC and the chip name. On M1 to M6, keys that
     /// start with "Tp" are on the fastest cores, "Te" on the efficiency cores, "Tg" on the GPU and "Th0" on the
@@ -314,7 +340,8 @@ public enum SMCReader {
         var e = keys.filter { $0.hasPrefix("Te") }
         var memory: [String] = []
         // On an M2 Pro, Ta0V and Ta0W read 32 to 45 °C only while the Neural Engine runs, and give "off" values (0
-        // and 9.5) at other times. No published table names them. Not checked on the other M2 chips.
+        // and 9.5) at other times. No published table names them. Not checked on the other M2 chips. On other chips
+        // the stress test can find the Neural Engine's keys (`NeuralEngineFinder`).
         let neural = words.contains("M2") ? keys.filter(["Ta0V", "Ta0W"].contains) : []
         if words.contains("M1") {
             let m1E = ["Tp09", "Tp0T"]
@@ -346,11 +373,11 @@ public enum SMCReader {
     }
 
     /// True if this Mac has keys for the group. A group with keys has no reading while its cores are off.
-    public static func hasGroup(_ key: String) -> Bool { !(groupKeys[key] ?? []).isEmpty }
+    public static func hasGroup(_ key: String) -> Bool { !keys(ofGroup: key).isEmpty }
 
     private static func groupSensor(_ key: String) -> Sensor? {
         guard let group = sensorGroups.first(where: { $0.key == key }),
-              let c = hottest((groupKeys[key] ?? []).compactMap(double)) else { return nil }
+              let c = hottest(keys(ofGroup: key).compactMap(double)) else { return nil }
         return Sensor(key: key, name: group.name, celsius: c)
     }
 

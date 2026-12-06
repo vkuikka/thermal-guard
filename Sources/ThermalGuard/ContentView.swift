@@ -511,6 +511,8 @@ struct ContentView: View {
             }
         } else if let reason = monitor.stressStopReason {
             Text(reason).font(.callout).foregroundStyle(.orange)
+        } else if let finding = monitor.stressTestFinding {
+            Text(finding).font(.callout).foregroundStyle(.secondary)
         } else if !monitor.stressTestDone, !Demo.isOn {
             Text("Run the stress test to find the highest power of each part.").font(.callout).foregroundStyle(.secondary)
         }
