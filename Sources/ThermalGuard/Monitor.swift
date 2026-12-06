@@ -177,8 +177,6 @@ final class Monitor: ObservableObject {
     @Published private(set) var stressStopReason: String?
     /// True after the first stress test on this Mac.
     @Published private(set) var stressTestDone = UserDefaults.standard.bool(forKey: "stressTestDone")
-    /// What the last stress test found out about the Neural Engine's temperature sensors, or nil.
-    @Published private(set) var stressTestFinding: String?
     /// Readings of all temperature keys during the stress test, to find the Neural Engine's sensors.
     private var neuralFinder = NeuralEngineFinder()
     /// Normal top speed, learned from readings while the CPU is cool. Intel only.
@@ -378,7 +376,6 @@ final class Monitor: ObservableObject {
     func startStressTest() {
         guard stressStep == nil, !Demo.isOn else { return }
         stressStopReason = nil
-        stressTestFinding = nil
         neuralFinder = NeuralEngineFinder()
         stressTest.start { [weak self] step in
             MainActor.assumeIsolated { self?.stressStepChanged(step) }
@@ -411,15 +408,9 @@ final class Monitor: ObservableObject {
             print("neural engine keys: \(keys.isEmpty ? "none" : keys.joined(separator: " ")), from \(neuralFinder.neuralReadings.count) + \(neuralFinder.otherReadings.count) readings, \(String(format: "%.2f", neuralFinder.neuralWatts)) W")
             fflush(stdout)
         }
-        if keys.isEmpty {
-            if !SMCReader.hasGroup("Neural") { stressTestFinding = "The test found no temperature sensor of the Neural Engine." }
-            return
-        }
+        guard !keys.isEmpty else { return }
         SMCReader.foundNeuralKeys = keys
         UserDefaults.standard.set(keys, forKey: "neuralEngineKeys")
-        stressTestFinding = keys.count == 1
-            ? "The test found 1 temperature sensor of the Neural Engine. The Sensors tab shows it."
-            : "The test found \(keys.count) temperature sensors of the Neural Engine. The Sensors tab shows the hotter one."
     }
 
     /// Forgets the highest power values. The current power becomes the new highest.
