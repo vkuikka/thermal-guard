@@ -11,7 +11,7 @@ swift test            # tests for the alert rules, fan modes, the fan curve and 
 ## Folders
 
 - `Sources/SMC`: C code that reads and writes SMC keys.
-- `Sources/CPUSpeed`: C code that measures the CPU clock speed and reads the macOS speed limit. The app uses it only on Intel.
+- `Sources/CPUSpeed`: C code that measures the CPU clock speed and reads the macOS speed limit on Intel, and reads the speed steps of the cores from IOReport on Apple silicon.
 - `Sources/ThermalGuardCore`: sensors, the macOS heat level, the alert rules and the fan curve.
 - `Sources/ThermalGuard`: the app.
 - `Sources/tg-helper`: the root helper for fan speed. The app installs it to `/usr/local/libexec/thermal-guard-helper` with a sudoers rule in `/etc/sudoers.d/thermal-guard`.
@@ -23,19 +23,27 @@ The popover has four tabs. The app makes the page of each tab 2 seconds after la
 
 ## Readings and CPU use
 
-Sensor reads, `ps` and the fan helper are on background queues. They never block the popover. The app reads the CPU temperature every 2 seconds. While the popover is closed, it measures the CPU speed and reads the fans only every 10 seconds. With the popover closed, the app uses less than 0.5% of one core on an i5-1038NG7, and about 0.8% on an M2 Pro.
+Sensor reads, `ps` and the fan helper are on background queues. They never block the popover. The app reads the CPU temperature every 2 seconds. While the popover is closed, it measures the CPU speed and reads the fans only every 10 seconds. With the popover closed, the app uses less than 0.5% of one core on an i5-1038NG7, and about 0.25% on an M2 Pro in Low Power Mode.
 
 The Apps tab adds up all processes of an app. For example, Chrome and its helpers count as one app. 100% means that all cores are fully busy. One `ps` reading takes about 200 ms. So the app updates the list only while the Apps tab is open (every 4 seconds). For Python, Node and similar programs, the list shows the script and its folder.
 
 ## CPU speed
 
-The app measures the clock speed that one CPU core reaches. It uses a short loop that takes about 11 ms and needs no admin rights. A shorter loop reads too low, because an idle core needs time to reach full speed. One reading is noisy. The app shows the highest reading from the last 30 seconds.
+On Intel, the app measures the clock speed that one CPU core reaches. It uses a short loop that takes about 11 ms and needs no admin rights. A shorter loop reads too low, because an idle core needs time to reach full speed. One reading is noisy. The app shows the highest reading from the last 30 seconds.
 
 100% is the top speed that the CPU reaches when its temperature is below 60°C. The app learns this value by itself and saves it. Until then, 100% is the CPU's top turbo speed (3.8 GHz on an i5-1038NG7). On that CPU the learned value is about 3.3 GHz. The CPU reaches 3.8 GHz only when one core is busy, and other apps keep more cores busy. If macOS sets its own speed limit, the app shows that too.
 
 About This Mac shows 2 GHz. That is the base speed. The CPU can keep this speed with all cores busy for a long time.
 
-On Apple silicon the app does not show the CPU speed. There a core needs about 50 ms to reach its top speed: on an M2 Pro in Low Power Mode, the 11 ms loop read from 1.4 to 2.7 GHz while the top speed was 2.7 GHz. A loop that is long enough would use several percent of a core. Two things could help later: the power manager `pmgr` in the I/O Registry has the speeds of the performance cores in `voltage-states5-sram` (3.504 GHz on an M2 Pro), and IOReport has the time that each group of cores spends at each speed.
+### Apple silicon
+
+The loop does not work on Apple silicon. There a core needs about 50 ms to reach its top speed: on an M2 Pro in Low Power Mode, the 11 ms loop read from 1.4 to 2.7 GHz while the top speed was 2.7 GHz.
+
+Instead the app reads what the chip reports. A core runs at one of a few speed steps (17 on the performance cores of an M2 Pro), and macOS counts how long each core spends at each step. The app reads these counts from IOReport, a private macOS library that `powermetrics` and tools like macmon also use (group "CPU Stats", subgroup "CPU Core Performance States"). It reads only the fastest cores, the channels whose names contain `PCPU`: the performance cores, or the super cores of an M5. The speed of each step is in the power manager `pmgr` in the I/O Registry, in keys like `voltage-states5-sram`. The key differs between chips, so the app takes the table that has one speed for each step, and of those the one with the highest top speed. M1 to M3 give the speeds in Hz and M4 and later in kHz.
+
+The app shows the highest step that a performance core used in the last 30 seconds. 100% is the top step, 3.504 GHz on an M2 Pro. The app does not learn the top speed as on Intel, because the chip's table gives it. A reading covers all the time since the reading before, so the 10 s between readings while the popover is closed miss nothing. One reading takes about 1 ms.
+
+When macOS lowers the speed to cool the Mac, the cores do not use the top steps, so the number goes down. In Low Power Mode an M2 Pro stops at 2.724 GHz, so the app shows 78% also when the Mac is cool. When the performance cores have only light work for 30 seconds, macOS can keep them at lower steps, and the number is lower too. The info text says both. The drop under heat was not tested on Apple silicon.
 
 ## Alerts
 
@@ -83,16 +91,25 @@ A new install opens at login. On the first launch from /Applications or ~/Applic
 
 ## Apple silicon
 
-The SMC of a Mac with Apple silicon has other temperature keys than an Intel Mac, and they differ between chips. There are many sensors for each part. The app shows the hottest one of each group:
+The SMC of a Mac with Apple silicon has other temperature keys than an Intel Mac, and they differ between chips. The SMC does not say what a key measures. There are many sensors for each part. The app shows the hottest one of each group:
 
 | Sensor | SMC keys |
 |---|---|
-| CPU | all float keys that start with `Tp` or `Te`. On an M2 Pro, `Tp` keys are on the performance cores and `Te` keys on the efficiency cores. |
-| GPU | all float keys that start with `Tg` |
+| Performance cores | float keys that start with `Tp` |
+| Efficiency cores | float keys that start with `Te` |
+| CPU | the keys of both groups above |
+| GPU | float keys that start with `Tg` |
 
-The app lists the SMC keys once, at launch. On an M2 Pro there are about 2200 keys, and this takes about 0.4 s. A core that is off gives 0 or a value below 10 °C, so the app counts only readings from 15 °C. So the CPU temperature is the hottest core that is on. On an idle M2 Pro it changes between about 42 °C, when only the efficiency cores are on, and 50 °C. The alerts and the fan curve use this temperature.
+These prefixes were checked on an M2 Pro: with 8 busy threads all 54 `Tp` keys went from below 10 to 35 to 51 °C, and with threads on the efficiency cores only (`taskpolicy -b`), they stayed below 10. The Stats app (github.com/exelban/stats) uses the same prefixes for the M4. It lists other keys for the M1 and the M3, and the app uses those there (`SMCReader.groupKeys`). They were not checked on those chips:
 
-The SSD, battery, Wi-Fi and palm rest have the same keys as on Intel.
+- M1: `Tp09` and `Tp0T` are on the efficiency cores. The other `Tp` keys are on the performance cores.
+- M3: the performance cores and the GPU have keys that start with `Tf`. On an M2 Pro, `Tf06`, `Tf16` and `Tf26` read 88 to 97 at idle and are not temperatures, so for the M3 the app uses only the keys that Stats lists.
+
+The speed steps of the cores do not need a list for each chip (see "CPU speed").
+
+The app lists the SMC keys once, at launch. On an M2 Pro there are about 2200 keys, and this takes about 0.4 s. A core that is off gives 0 or a value below 10 °C, so the app counts only readings from 15 °C. So the CPU temperature is the hottest core that is on. On an idle M2 Pro it changes between about 42 °C, when only the efficiency cores are on, and 50 °C. The alerts and the fan curve use this temperature. When all performance cores are off, the Sensors tab shows "Off" for them.
+
+The SSD, battery, Wi-Fi and palm rest have the same keys as on Intel. `TaLP` and `TaRF` are "Airflow left" and "Airflow right" in Stats. On an M2 Pro they read a few degrees above the palm rest.
 
 The fans have the same keys as on Intel, and the helper writes `F0Md` and `F0Tg` as on Intel. On an M2 Pro, `F0Md` is 3 while macOS controls the fan, and the fans stop at low temperatures. There `tg-helper max` set both fans to about their max speed within 8 s. `tg-helper auto` writes 0, and macOS then sets 3 again by itself.
 
@@ -100,7 +117,7 @@ The fans have the same keys as on Intel, and the helper writes `F0Md` and `F0Tg`
 
 ## CPU use of the speed reading
 
-The CPU speed reading keeps one core busy for about 11 ms every 2 seconds while the popover is open, and every 10 seconds while it is closed.
+On Intel, the CPU speed reading keeps one core busy for about 11 ms every 2 seconds while the popover is open, and every 10 seconds while it is closed. On Apple silicon one reading takes about 1 ms.
 
 ## Options for testing
 

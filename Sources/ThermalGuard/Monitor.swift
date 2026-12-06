@@ -138,14 +138,16 @@ final class Monitor: ObservableObject {
     /// `ThermalGuard --log` prints each reading to stdout.
     let logReadings = CommandLine.arguments.contains("--log")
 
-    /// Recent raw speed readings. One reading is noisy because an idle core needs time to speed up.
+    /// Recent raw speed readings. On Intel one reading is noisy because an idle core needs time to speed up. On Apple
+    /// silicon a reading is low when the performance cores had only light work.
     private var recentGHz: [(date: Date, ghz: Double)] = []
     /// Highest CPU speed in the last 30 seconds, in percent of the normal top speed.
     @Published private(set) var cpuSpeedPercent: Double?
-    /// Normal top speed, learned from readings while the CPU is cool.
+    /// Normal top speed, learned from readings while the CPU is cool. Intel only.
     @Published private(set) var speedReference: SpeedReference
-    /// The speed that counts as 100%. Before the app has learned it, the CPU's top turbo speed.
-    var referenceGHz: Double? { speedReference.ghz ?? CPUSpeed.maxGHz }
+    /// The speed that counts as 100%. On Intel, the CPU's top turbo speed until the app has learned the normal top
+    /// speed. On Apple silicon, the top speed in the chip's table.
+    var referenceGHz: Double? { CPUSpeed.learnsTopSpeed ? speedReference.ghz ?? CPUSpeed.maxGHz : CPUSpeed.maxGHz }
     /// The app shows the CPU speed only where it can measure it, and in demo mode for screenshots.
     var showsSpeed: Bool { CPUSpeed.canMeasure || Demo.isOn }
 
@@ -219,8 +221,9 @@ final class Monitor: ObservableObject {
         isReading = true
         let visible = isPopoverShown()
         let all = visible && tab == .sensors
-        // The speed test keeps a core busy for about 11 ms and the fans take about 4 ms. While the
-        // popover is closed, they are read every 10 s. The temperature is read every 2 s.
+        // On Intel the speed test keeps a core busy for about 11 ms, and the fans take about 4 ms. While the
+        // popover is closed, they are read every 10 s. The temperature is read every 2 s. On Apple silicon a speed
+        // reading covers all the time since the reading before, so the 10 s do not miss a speed.
         let full = visible || tickCount % 5 == 0
         let knownFans = full ? nil : snapshot.fans
         Self.readQueue.async {
@@ -241,7 +244,7 @@ final class Monitor: ObservableObject {
         if let ghz = snapshot.cpuGHz {
             recentGHz.append((now, ghz))
             recentGHz.removeAll { now.timeIntervalSince($0.date) > 30 }
-            if let c = snapshot.cpuCelsius {
+            if CPUSpeed.learnsTopSpeed, let c = snapshot.cpuCelsius {
                 let before = speedReference.ghz
                 speedReference.add(ghz: ghz, cpuCelsius: c)
                 if let data = try? JSONEncoder().encode(speedReference) { UserDefaults.standard.set(data, forKey: "speedReference") }

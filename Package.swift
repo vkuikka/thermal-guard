@@ -6,7 +6,8 @@ let package = Package(
     platforms: [.macOS(.v14)],
     targets: [
         .target(name: "SMC", linkerSettings: [.linkedFramework("IOKit")]),
-        .target(name: "CPUSpeed", linkerSettings: [.linkedFramework("IOKit"), .linkedFramework("CoreFoundation")]),
+        .target(name: "CPUSpeed", linkerSettings: [.linkedFramework("IOKit"), .linkedFramework("CoreFoundation"),
+                                                   .linkedLibrary("IOReport")]),
         .target(name: "ThermalGuardCore", dependencies: ["SMC", "CPUSpeed"]),
         .executableTarget(name: "ThermalGuard", dependencies: ["ThermalGuardCore"]),
         .executableTarget(name: "tg-helper", dependencies: ["ThermalGuardCore"]),

@@ -243,6 +243,13 @@ struct ContentView: View {
     }
 
     private var speedCaption: String {
+        if !CPUSpeed.learnsTopSpeed {
+            var text = "Highest speed of the performance cores in the last 30 s, as macOS counts it."
+            if let max = CPUSpeed.maxGHz { text += " 100% is the top speed of the chip, \(String(format: "%.2f", max)) GHz." }
+            text += " With only light work the cores can stay slower, so a low number does not always mean heat."
+            if ProcessInfo.processInfo.isLowPowerModeEnabled { text += " Low Power Mode is on. It lowers the top speed." }
+            return text
+        }
         var text = "Highest speed in the last 30 s."
         if let ref = monitor.speedReference.ghz {
             text += " 100% is the top speed when the CPU is cool, \(String(format: "%.1f", ref)) GHz."
@@ -334,11 +341,15 @@ struct ContentView: View {
         .chartXAxis { timeAxis }
     }
 
-    /// Shows the sensors in groups. The CPU group shows the die and each core on Intel, and the hottest core on
-    /// Apple silicon. The other sensors show a bar.
+    /// Shows the sensors in groups. The CPU group shows the die and each core on Intel. On Apple silicon it shows the
+    /// hottest core, and the hottest performance core and efficiency core. The other sensors show a bar.
     @ViewBuilder private var sensorGrid: some View {
         let byKey = Dictionary(monitor.snapshot.sensors.map { ($0.key, $0) }, uniquingKeysWith: { a, _ in a })
-        let cores = (1...8).compactMap { byKey["TC\($0)C"] }
+        // On Apple silicon, a group of cores without a reading is off: macOS turns off idle cores.
+        let cores: [(name: String, celsius: Double?)] = SMCReader.isAppleSilicon
+            ? [("Performance cores", "Pcores"), ("Efficiency cores", "Ecores")].filter { SMCReader.hasGroup($0.1) }
+                .map { name, key in (name, byKey[key]?.celsius) }
+            : (1...8).compactMap { i in byKey["TC\(i)C"].map { ("Core \(i)", $0.celsius) } }
         VStack(alignment: .leading, spacing: 14) {
             GroupBox {
                 VStack(alignment: .leading, spacing: 10) {
@@ -351,10 +362,11 @@ struct ContentView: View {
                     }
                     if !cores.isEmpty {
                         HStack(spacing: 8) {
-                            ForEach(Array(cores.enumerated()), id: \.offset) { i, core in
+                            ForEach(cores, id: \.name) { core in
                                 VStack(spacing: 2) {
-                                    Text(formatTemp(core.celsius)).font(.body.monospacedDigit()).foregroundStyle(heatColor(core.celsius))
-                                    Text("Core \(i + 1)").font(.caption).foregroundStyle(.secondary)
+                                    Text(core.celsius.map(formatTemp) ?? "Off").font(.body.monospacedDigit())
+                                        .foregroundStyle(core.celsius.map(heatColor) ?? .secondary)
+                                    Text(core.name).font(.caption).foregroundStyle(.secondary)
                                 }
                                 .frame(maxWidth: .infinity)
                                 .padding(.vertical, 6)
@@ -368,7 +380,7 @@ struct ContentView: View {
             } label: { Label("CPU", systemImage: "cpu") }
             GroupBox { sensorRows(["TCGC", "GPU", "TM0P", "TPCD", "TH0a", "TW0P"], byKey).padding(4) }
                 label: { Label("Chips", systemImage: "memorychip") }
-            GroupBox { sensorRows(["TB0T", "Ts0P", "TA0V"], byKey).padding(4) }
+            GroupBox { sensorRows(["TB0T", "Ts0P", "TA0V", "TaLP", "TaRF"], byKey).padding(4) }
                 label: { Label("Case", systemImage: "laptopcomputer") }
         }
     }
@@ -386,6 +398,8 @@ struct ContentView: View {
         "TB0T": ("Battery", "battery.75percent"),
         "Ts0P": ("Palm rest", "hand.raised"),
         "TA0V": ("Ambient air", "wind"),
+        "TaLP": ("Airflow left", "wind"),
+        "TaRF": ("Airflow right", "wind"),
     ]
 
     private func sensorRows(_ keys: [String], _ byKey: [String: Sensor]) -> some View {

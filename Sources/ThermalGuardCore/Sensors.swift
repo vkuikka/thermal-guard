@@ -67,7 +67,8 @@ public struct Snapshot: Equatable, Sendable {
     public let sensors: [Sensor]
     public let fans: [Fan]
     public let pressure: ThermalPressure
-    /// Clock speed in GHz that one core reaches now.
+    /// Clock speed in GHz that one core reaches now. On Apple silicon, the highest speed that a performance core
+    /// ran at since the reading before.
     public let cpuGHz: Double?
     /// Speed limit that macOS sets, in percent. 100 means no limit.
     public let macOSSpeedLimit: Int?
@@ -85,21 +86,27 @@ public struct Snapshot: Equatable, Sendable {
 }
 
 public enum CPUSpeed {
-    /// Top turbo speed in GHz, from the kernel. It is 3.8 on an i5-1038NG7. Nil on Apple silicon.
+    /// Top speed in GHz. On Intel, the top turbo speed from the kernel: 3.8 on an i5-1038NG7. On Apple silicon, the
+    /// top speed step of the fastest cores: 3.504 on an M2 Pro.
     public static let maxGHz: Double? = {
+        if SMCReader.isAppleSilicon { return SpeedSteps.ghz?.last }
         var ratio: Int32 = 0
         var size = MemoryLayout<Int32>.size
         guard sysctlbyname("machdep.xcpm.hard_plimit_max_100mhz_ratio", &ratio, &size, nil, 0) == 0, ratio > 0 else { return nil }
         return Double(ratio) / 10
     }()
 
-    /// False on Apple silicon. On an M2 Pro in Low Power Mode, a core needs about 50 ms to reach its top speed,
-    /// and the 8 ms loop read from 1.4 to 2.7 GHz while the top speed was 2.7 GHz. A loop that is long enough would
-    /// use several percent of a core.
-    public static let canMeasure = !SMCReader.isAppleSilicon
+    /// On Intel the app measures the speed with a short loop. On Apple silicon it reads the speed steps that macOS
+    /// counts. The loop does not work there: on an M2 Pro in Low Power Mode, a core needs about 50 ms to reach its top
+    /// speed, and the 8 ms loop read from 1.4 to 2.7 GHz while the top speed was 2.7 GHz.
+    public static let canMeasure = SMCReader.isAppleSilicon ? SpeedSteps.ghz != nil : true
+
+    /// On Intel the app learns the top speed from readings while the CPU is cool. On Apple silicon the chip's table
+    /// gives it.
+    public static let learnsTopSpeed = !SMCReader.isAppleSilicon
 
     public static func measureGHz() -> Double? {
-        guard canMeasure else { return nil }
+        if SMCReader.isAppleSilicon { return SpeedSteps.readGHz() }
         // The scheduler puts a high-priority thread on a core that runs at full speed.
         var ghz = 0.0
         DispatchQueue.global(qos: .userInteractive).sync { ghz = cpu_measure_ghz() }
@@ -113,7 +120,8 @@ public enum CPUSpeed {
 }
 
 /// SMC temperature keys with known meaning on Intel MacBook Pros. Order is display order.
-/// On Apple silicon the SMC has the keys of the SSD, the battery, Wi-Fi and the palm rest too.
+/// On Apple silicon the SMC has the keys of the SSD, the battery, Wi-Fi and the palm rest too. The two air keys are
+/// only on Apple silicon. Their names are from the Stats app (github.com/exelban/stats).
 public let knownSensors: [(key: String, name: String)] = [
     ("TCXC", "CPU die"),
     ("TC1C", "CPU core 1"), ("TC2C", "CPU core 2"), ("TC3C", "CPU core 3"), ("TC4C", "CPU core 4"),
@@ -127,14 +135,17 @@ public let knownSensors: [(key: String, name: String)] = [
     ("TW0P", "Wi-Fi"),
     ("Ts0P", "Palm rest"),
     ("TA0V", "Ambient"),
+    ("TaLP", "Airflow left"),
+    ("TaRF", "Airflow right"),
 ]
 
 /// On Apple silicon the SMC has many sensors for each part, and the keys differ between chips. The app shows the
-/// hottest sensor of each group as one sensor. On an M2 Pro, the keys that start with "Tp" are on the performance
-/// cores, "Te" on the efficiency cores and "Tg" on the GPU.
-public let sensorGroups: [(key: String, name: String, prefixes: [String])] = [
-    ("CPU", "CPU, hottest core", ["Tp", "Te"]),
-    ("GPU", "GPU", ["Tg"]),
+/// hottest sensor of each group as one sensor. `SMCReader.groupKeys` says which keys are in each group.
+public let sensorGroups: [(key: String, name: String)] = [
+    ("CPU", "CPU, hottest core"),
+    ("Pcores", "Performance cores"),
+    ("Ecores", "Efficiency cores"),
+    ("GPU", "GPU"),
 ]
 
 public enum SMCReader {
@@ -196,7 +207,16 @@ public enum SMCReader {
         }
     }
 
-    /// The float keys of each sensor group, on Apple silicon only. The SMC of an M2 Pro has about 2200 keys.
+    /// The chip, such as "Apple M2 Pro". Under Rosetta it is "VirtualApple".
+    static let chipName: String = {
+        var size = 0
+        guard sysctlbyname("machdep.cpu.brand_string", nil, &size, nil, 0) == 0, size > 0 else { return "" }
+        var buf = [CChar](repeating: 0, count: size)
+        guard sysctlbyname("machdep.cpu.brand_string", &buf, &size, nil, 0) == 0 else { return "" }
+        return String(cString: buf)
+    }()
+
+    /// The keys of each sensor group, on Apple silicon only. The SMC of an M2 Pro has about 2200 keys.
     /// Listing them takes about 0.4 s, so the app does it once.
     private static let groupKeys: [String: [String]] = {
         guard isAppleSilicon else { return [:] }
@@ -205,16 +225,42 @@ public enum SMCReader {
             guard smc_key_at(i, &name) == 0 else { return nil }
             return String(decoding: name.prefix(4).map { UInt8(bitPattern: $0) }, as: UTF8.self)
         }
-        return Dictionary(uniqueKeysWithValues: sensorGroups.map { g in
-            (g.key, all.filter { key in g.prefixes.contains { key.hasPrefix($0) } && type(key) == "flt " })
-        })
+        return groupKeys(all.filter { $0.hasPrefix("T") && type($0) == "flt " }, chip: chipName)
     }()
+
+    /// The keys of each sensor group, from the temperature keys of the SMC and the chip name. On an M2 Pro, the keys
+    /// that start with "Tp" are on the performance cores, "Te" on the efficiency cores and "Tg" on the GPU. The M4
+    /// uses the same prefixes. The M1 and the M3 differ. Their keys are from the Stats app (github.com/exelban/stats)
+    /// and were not checked on those chips.
+    static func groupKeys(_ keys: [String], chip: String) -> [String: [String]] {
+        let words = chip.split(separator: " ")
+        var p = keys.filter { $0.hasPrefix("Tp") }
+        var e = keys.filter { $0.hasPrefix("Te") }
+        var gpu = keys.filter { $0.hasPrefix("Tg") }
+        if words.contains("M1") {
+            // Two of the "Tp" keys are on the efficiency cores.
+            let m1E = ["Tp09", "Tp0T"]
+            e = keys.filter(m1E.contains)
+            p.removeAll(where: m1E.contains)
+        } else if words.contains("M3") {
+            // The keys of the performance cores and the GPU start with "Tf". On an M2 Pro some other "Tf" keys read
+            // about 90 at idle and are not temperatures, so the app uses only these keys.
+            let m3P = ["Tf04", "Tf09", "Tf0A", "Tf0B", "Tf0D", "Tf0E", "Tf44", "Tf49", "Tf4A", "Tf4B", "Tf4D", "Tf4E"]
+            let m3GPU = ["Tf14", "Tf18", "Tf19", "Tf1A", "Tf24", "Tf28", "Tf29", "Tf2A"]
+            p = keys.filter(m3P.contains)
+            gpu = keys.filter(m3GPU.contains)
+        }
+        return ["CPU": p + e, "Pcores": p, "Ecores": e, "GPU": gpu]
+    }
 
     /// A core that is not in use can give a value that is not a temperature. On an M2 Pro these values are
     /// below 10 °C. So only readings from 15 °C count.
     static func hottest(_ readings: [Double]) -> Double? {
         readings.filter { $0 >= 15 && $0 < 130 }.max()
     }
+
+    /// True if this Mac has keys for the group. A group with keys has no reading while its cores are off.
+    public static func hasGroup(_ key: String) -> Bool { !(groupKeys[key] ?? []).isEmpty }
 
     private static func groupSensor(_ key: String) -> Sensor? {
         guard let group = sensorGroups.first(where: { $0.key == key }),

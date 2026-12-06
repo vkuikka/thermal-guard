@@ -61,8 +61,22 @@ final class FanSideTests: XCTestCase {
 
 final class CPUSpeedTests: XCTestCase {
     func testMeasuresSpeed() throws {
-        guard CPUSpeed.canMeasure else {
-            XCTAssertNil(CPUSpeed.measureGHz())  // Apple silicon
+        if SMCReader.isAppleSilicon {
+            XCTAssertTrue(CPUSpeed.canMeasure)
+            let max = try XCTUnwrap(CPUSpeed.maxGHz)
+            XCTAssertGreaterThan(max, 2)
+            XCTAssertLessThan(max, 6)
+            if SMCReader.chipName == "Apple M2 Pro" { XCTAssertEqual(max, 3.504, accuracy: 0.0001) }
+            _ = CPUSpeed.measureGHz()
+            // Keeps a few threads busy, so a performance core runs.
+            DispatchQueue.concurrentPerform(iterations: 4) { _ in
+                let end = Date().addingTimeInterval(0.3)
+                var x = 0
+                while Date() < end { x &+= 1 }
+                XCTAssertNotEqual(x, 0)
+            }
+            let ghz = try XCTUnwrap(CPUSpeed.measureGHz())
+            XCTAssertTrue(SpeedSteps.ghz?.contains(ghz) ?? false)
             return
         }
         XCTAssertEqual(CPUSpeed.maxGHz, 3.8)  // i5-1038NG7 in the Intel Mac
@@ -70,6 +84,34 @@ final class CPUSpeedTests: XCTestCase {
         XCTAssertGreaterThan(ghz, 0.4)
         XCTAssertLessThan(ghz, 4.0)
         XCTAssertNotNil(CPUSpeed.macOSLimit())
+    }
+}
+
+final class SpeedStepsTests: XCTestCase {
+    /// Pairs of a speed and a voltage, 4 bytes each, little-endian.
+    private func table(_ speeds: [UInt32]) -> [UInt8] {
+        speeds.flatMap { v in [v, 800].flatMap { n in (0..<4).map { UInt8(truncatingIfNeeded: n >> (8 * $0)) } } }
+    }
+
+    func testReadsSpeedsInHzAndKHz() {
+        XCTAssertEqual(SpeedSteps.speeds(table([912_000_000, 3_504_000_000])), [0.912, 3.504])  // M2 Pro, Hz
+        XCTAssertEqual(SpeedSteps.speeds(table([1_020_000, 4_512_000])), [1.02, 4.512])  // M4, kHz
+        XCTAssertEqual(SpeedSteps.speeds([]), [])
+    }
+
+    /// The tables of an M2 Pro with 17 steps for the performance cores and 6 for the efficiency cores.
+    func testPicksTheFastestTableWithTheStepCount() {
+        let p = [0.702, 0.948, 3.408, 3.504]
+        let tables = [[0.912, 1.284, 2.256, 2.424], p, [0, 0.444, 1.338, 1.398], [0.552, 0.76, 1.2, 0.4]]
+        XCTAssertEqual(SpeedSteps.pickTable(tables, steps: 4), p)
+        XCTAssertNil(SpeedSteps.pickTable(tables, steps: 17))
+    }
+
+    func testHighestStepWithTime() {
+        let steps = [0.7, 1.5, 2.7, 3.5]
+        XCTAssertEqual(SpeedSteps.highestGHz(ticks: [100, 0, 5, 0], steps: steps), 2.7)
+        XCTAssertEqual(SpeedSteps.highestGHz(ticks: [0, 0, 0, 1], steps: steps), 3.5)
+        XCTAssertNil(SpeedSteps.highestGHz(ticks: [0, 0, 0, 0], steps: steps))
     }
 }
 
@@ -152,8 +194,29 @@ final class SMCTests: XCTestCase {
         XCTAssertNotNil(s.cpuCelsius)
         XCTAssertFalse(s.fans.isEmpty)
         if SMCReader.isAppleSilicon {
-            XCTAssertEqual(s.sensors.filter { ["CPU", "GPU"].contains($0.key) }.count, 2)
+            XCTAssertEqual(s.sensors.filter { ["CPU", "GPU", "Ecores"].contains($0.key) }.count, 3)
         }
+    }
+
+    /// Some keys of an M2 Pro. The "Tf" keys are not in a group on an M2.
+    func testGroupsTheKeysOfAnM2Pro() {
+        let keys = ["Tp01", "Tp1h", "Te04", "Te05", "Tg0f", "Tf04", "Tf06", "TB0T"]
+        let g = SMCReader.groupKeys(keys, chip: "Apple M2 Pro")
+        XCTAssertEqual(g["Pcores"], ["Tp01", "Tp1h"])
+        XCTAssertEqual(g["Ecores"], ["Te04", "Te05"])
+        XCTAssertEqual(g["CPU"], ["Tp01", "Tp1h", "Te04", "Te05"])
+        XCTAssertEqual(g["GPU"], ["Tg0f"])
+    }
+
+    func testGroupsTheKeysOfAnM1AndAnM3() {
+        let m1 = SMCReader.groupKeys(["Tp01", "Tp09", "Tp0T", "Tg05"], chip: "Apple M1 Max")
+        XCTAssertEqual(m1["Pcores"], ["Tp01"])
+        XCTAssertEqual(m1["Ecores"], ["Tp09", "Tp0T"])
+        let m3 = SMCReader.groupKeys(["Tf04", "Tf06", "Tf14", "Te05", "Tp01"], chip: "Apple M3 Pro")
+        XCTAssertEqual(m3["Pcores"], ["Tf04"])
+        XCTAssertEqual(m3["Ecores"], ["Te05"])
+        XCTAssertEqual(m3["GPU"], ["Tf14"])
+        XCTAssertEqual(SMCReader.groupKeys(["Tp01"], chip: "Apple M13")["Pcores"], ["Tp01"])
     }
 
     /// Readings of the core keys of an M2 Pro. Cores that are off give 0 and values below 10.
