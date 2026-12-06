@@ -31,6 +31,8 @@ public enum ProcessList {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/bin/ps")
         p.arguments = ["-axo", "%cpu=,pid=,comm="]
+        // With a language such as Finnish, `ps` writes "1,5" in place of "1.5", and parse() reads no numbers.
+        p.environment = ["LC_ALL": "C"]
         let out = Pipe()
         p.standardOutput = out
         p.standardError = FileHandle.nullDevice
