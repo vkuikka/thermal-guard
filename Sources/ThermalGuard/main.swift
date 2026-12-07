@@ -61,6 +61,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             DispatchQueue.main.asyncAfter(deadline: .now() + 6) { self.monitor.simulateLid(closed: true); self.monitor.willSleep() }
             DispatchQueue.main.asyncAfter(deadline: .now() + 14) { self.monitor.simulateLid(closed: false) }
         }
+        // `ThermalGuard --test-lid-sleep` posts the sleep notification while the lid message is handled, as macOS
+        // does on a real lid close, and opens the lid 14 s after launch.
+        if a.contains("--test-lid-sleep") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 6) {
+                RunLoop.main.perform { MainActor.assumeIsolated { self.monitor.willSleep() } }
+                self.monitor.simulateLid(closed: true)
+                self.monitor.lidChanged(closed: true)
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 14) { self.monitor.simulateLid(closed: false) }
+        }
         if a.contains("--test-lid") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 6) { self.monitor.simulateLid(closed: true); self.monitor.lidChanged(closed: true) }
             DispatchQueue.main.asyncAfter(deadline: .now() + 14) { self.monitor.simulateLid(closed: false); self.monitor.lidChanged(closed: false) }

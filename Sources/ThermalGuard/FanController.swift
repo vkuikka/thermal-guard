@@ -45,8 +45,12 @@ final class FanController: ObservableObject {
         let err = Pipe()
         p.standardError = err
         p.standardOutput = FileHandle.nullDevice
+        // `waitUntilExit` handles other events of the thread while it waits. `autoNow` calls this on the main thread,
+        // and a sleep notification that came during the wait called `autoNow` again, which then waited forever.
+        let done = DispatchSemaphore(value: 0)
+        p.terminationHandler = { _ in done.signal() }
         do { try p.run() } catch { return error.localizedDescription }
-        p.waitUntilExit()
+        done.wait()
         if p.terminationStatus == 0 { return nil }
         let msg = String(decoding: err.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
         return msg.isEmpty ? "Could not change the fan speed" : msg.trimmingCharacters(in: .whitespacesAndNewlines)
