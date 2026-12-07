@@ -138,9 +138,12 @@ struct AllSensorsView: View {
     private var footer: some View {
         let macOS = model.items.filter { $0.source == .macOS }.count
         let smc = model.items.count - macOS
+        // Intel Macs have no sensors with names from macOS, and their sensors do not switch off.
         let text = model.isLoading
             ? "Reading the sensors..."
-            : "\(macOS) sensors with names from macOS, \(smc) SMC keys. Apple does not say what the SMC keys measure. Temperatures below 15 °C are usually from parts that are switched off."
+            : SMCReader.isAppleSilicon
+            ? "\(macOS) sensors with names from macOS, \(smc) SMC keys. Apple does not say what the SMC keys measure. Temperatures below 15 °C are usually from parts that are switched off."
+            : "\(smc) SMC keys. Apple does not say what they measure."
         return Text(text)
             .font(.callout)
             .foregroundStyle(.secondary)

@@ -102,7 +102,7 @@ public enum AllSensors {
             rows += SMCReader.keys(ofGroup: group.key).map { ($0, name) }
         }
         rows += (SMCReader.isAppleSilicon ? appleSiliconSensors : knownSensors).map { ($0.key, $0.name) }
-        rows += PowerMeter.smcKeys.map { ($0.key, "\($0.part) power") }
+        rows += PowerMeter.presentKeys.map { ($0.key, "\($0.part) power") }
         for i in 0..<SMCReader.fanCount() {
             rows += [("F\(i)Ac", "Fan \(i + 1)"), ("F\(i)Tg", "Fan \(i + 1) target")]
         }

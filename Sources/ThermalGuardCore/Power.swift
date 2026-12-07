@@ -26,14 +26,26 @@ public enum PowerMeter {
     /// The parts in the order of the ENERGY_ constants in cpu_speed.h.
     static let chipParts = ["CPU", "GPU", "Memory", "Neural Engine"]
 
-    /// SMC keys with power in watts, by part. "PCPC" and "PCPG" are Intel only. Stats and iStat Menus read these.
-    static let smcKeys: [(key: String, part: String)] = [("PCPC", "CPU"), ("PCPG", "GPU"), ("PSTR", total)]
+    /// SMC keys with power in watts, by part. The app reads the first key of each part that the Mac has. "PCPC" and
+    /// "PCPG" are Intel only, and Stats and iStat Menus read them. A 2020 MacBook Pro with an i5-1038NG7 has neither.
+    /// There "PC0R" went from 12 to 25 W under CPU load.
+    static let smcKeys: [(key: String, part: String)] = [
+        ("PCPC", "CPU"), ("PC0R", "CPU"), ("PCPG", "GPU"), ("PSTR", total),
+    ]
 
     private static let lock = NSLock()
     private static var lastRead: TimeInterval = 0
     private static var lastWatts: [String: Double] = [:]
     /// The SMC keys that this Mac has. Read once, so the app does not ask for missing keys on each tick.
-    private static let presentKeys = smcKeys.filter { SMCReader.double($0.key) != nil }
+    static let presentKeys = firstPresent(smcKeys) { SMCReader.double($0) != nil }
+    /// True when the CPU power is from "PC0R", the whole CPU chip. It rose from 15 to 24 W under a GPU load alone.
+    public static var cpuIncludesGraphics: Bool { presentKeys.contains { $0.key == "PC0R" } }
+
+    /// The first key of each part for which `has` is true.
+    static func firstPresent(_ keys: [(key: String, part: String)], has: (String) -> Bool) -> [(key: String, part: String)] {
+        var parts = Set<String>()
+        return keys.filter { k in !parts.contains(k.part) && has(k.key) && parts.insert(k.part).inserted }
+    }
     /// The SMC readings since the last `read()`, added up by part.
     private static var smcSums: [String: (watts: Double, count: Int)] = [:]
     private static let counts: Bool = {

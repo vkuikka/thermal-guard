@@ -569,6 +569,9 @@ struct ContentView: View {
         if !peaks.isEmpty { text += "\nHighest: " + peaks.joined(separator: ", ") + "." }
         if SMCReader.isAppleSilicon {
             text += "\nThe chip counts the energy of the CPU, GPU, memory and Neural Engine. The SMC gives the total power of the Mac. It does not count the power that charges the battery. \(PowerMeter.rest) is the total minus the parts above it."
+        } else {
+            text += "\nThe SMC gives the power of the CPU and the total power of the Mac. The total does not count the power that charges the battery."
+            if PowerMeter.cpuIncludesGraphics { text += " The CPU power includes the graphics, which are on the same chip." }
         }
         return text
     }

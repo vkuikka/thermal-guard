@@ -321,6 +321,14 @@ final class StressTestTests: XCTestCase {
 }
 
 final class PowerTests: XCTestCase {
+    /// An Intel Mac without "PCPC" reads the CPU from "PC0R". A Mac with both reads only "PCPC".
+    func testReadsTheFirstPowerKeyOfEachPart() {
+        let without = PowerMeter.firstPresent(PowerMeter.smcKeys) { ["PC0R", "PSTR"].contains($0) }
+        XCTAssertEqual(without.map(\.key), ["PC0R", "PSTR"])
+        let both = PowerMeter.firstPresent(PowerMeter.smcKeys) { ["PCPC", "PC0R", "PCPG", "PSTR"].contains($0) }
+        XCTAssertEqual(both.map(\.key), ["PCPC", "PCPG", "PSTR"])
+    }
+
     func testAddsTheRestOfTheMacInDisplayOrder() {
         let r = PowerMeter.combine(chip: ["GPU": 1, "CPU": 3, "Memory": 0.5, "Neural Engine": 0],
                                    smc: [PowerReading(part: PowerMeter.total, watts: 10)])
