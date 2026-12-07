@@ -5,12 +5,10 @@
 Thermal Guard is a menu bar app for macOS. It shows the CPU temperature, warns you when the Mac gets too hot, and lets you control the fans.
 
 <p align="center">
-  <img src="docs/images/status.png" alt="The Status tab: CPU temperature, CPU speed, fan speeds and charts" width="400" align="top">
-  <img src="docs/images/power.png" alt="The Power tab: the power of the CPU, GPU, memory, Neural Engine and the whole Mac, and the battery time" width="400" align="top">
-</p>
-<p align="center">
-  <img src="docs/images/sensors.png" alt="The Sensors tab: the temperatures of the CPU cores, the chips and the case" width="400" align="top">
-  <img src="docs/images/settings.png" alt="The Settings tab: the fan curve and the alert settings" width="400" align="top">
+  <img src="docs/images/status.png" alt="The Status tab: CPU temperature, CPU speed, fan speeds and charts" width="195" align="top">
+  <img src="docs/images/power.png" alt="The Power tab: the power of the CPU, GPU, memory, Neural Engine and the whole Mac, and the battery time" width="195" align="top">
+  <img src="docs/images/sensors.png" alt="The Sensors tab: the temperatures of the CPU cores, the chips and the case" width="195" align="top">
+  <img src="docs/images/settings.png" alt="The Settings tab: the fan curve and the alert settings" width="195" align="top">
 </p>
 
 - Shows the CPU temperature in the menu bar.

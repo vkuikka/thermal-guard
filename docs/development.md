@@ -253,7 +253,7 @@ The images were taken on an M2 Pro in dark mode. For each tab:
 2. Click the selected tab. The app is then active: the selected tab is blue and the background is darker, as when you open the app from the menu bar.
 3. Run `screencapture -o -W docs/images/<tab>.png` and click the popover. This saves only the popover window, without its shadow. The area outside its rounded shape is transparent and the inside is opaque, so the image looks the same on the light and dark pages of GitHub. A normal screenshot also has the desktop behind the corners.
 
-The README shows the images at 400 pixels wide, two in a row.
+The README shows all four images in one row, 195 pixels wide, so they take little space. A click on an image opens it at full size.
 
 ## Logo
 
