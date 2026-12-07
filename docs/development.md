@@ -107,7 +107,7 @@ The heat level says how hot macOS thinks the Mac is. Apple calls it "thermal pre
 
 The curve has 4 points. Between two points the speed is a straight line. 0% is the lowest speed of each fan and 100% the highest. Ramp up is the time from the lowest to the highest speed, 4 s by default. Ramp down is the time back, 20 s by default. The app calls the helper only when the speed of a fan changes by 50 rpm or more. When the app quits, it sets the fans to Auto. This also happens on `kill`. On launch, the app sets the saved mode again.
 
-When the lid closes and before the Mac sleeps, the app also sets the fans to Auto. macOS turns the display off at once when the lid closes, but sleep starts later, on an i5-1038NG7 about 15 s later. So the app listens for the lid message of `IOPMrootDomain` and for the sleep notification. During sleep a Mac wakes for short times with the lid closed, and the SMC would keep a manual speed then. The app does not change the fans until the lid is open and the Mac is fully awake. Then it sets the saved mode again. With an external display in use, a closed lid does not put the Mac to sleep, and the fans keep their mode.
+When the lid closes and before the Mac sleeps, the app also sets the fans to Auto. macOS turns the display off at once when the lid closes, but sleep starts later, on an i5-1038NG7 about 15 s later. So the app listens for the lid message of `IOPMrootDomain` and for the sleep notification. During sleep a Mac wakes for short times with the lid closed, and the SMC would keep a manual speed then. The app does not change the fans until the lid is open and the Mac is fully awake. Then it sets the saved mode again. When the lid opens before the sleep has started, macOS may send no wake notification. So while the fans are on Auto for this reason, the app also reads the lid and the display on each reading, and sets the saved mode again when the lid is open and the display is on. With an external display in use, a closed lid does not put the Mac to sleep, and the fans keep their mode.
 
 ## Fan helper
 
@@ -232,6 +232,7 @@ Measure the tab switch times. For each switch it prints the time until the scree
 | `--demo` | Shows made-up readings, for screenshots. |
 | `--stress-test` | Starts the stress test 3 s after launch. With `--log`, the app prints the Neural Engine keys that the test found. |
 | `--test-sleep` | Acts as if the Mac goes to sleep 6 s after launch and wakes 14 s after launch. With `--log`, the app prints both. |
+| `--test-lost-wake` | Acts as if the Mac starts to sleep 6 s after launch and the lid opens 14 s after launch, with no wake notification. |
 | `--test-lid` | Acts as if the lid closes 6 s after launch and opens 14 s after launch. With `--log`, the app prints both. |
 | `--all-sensors` | Opens the All Sensors window at launch. |
 | `--forget-neural-keys` | Deletes the saved Neural Engine keys and ignores the keys known from the chip name, so the Sensors tab shows the "Find sensor" button as on a chip that no table covers. |

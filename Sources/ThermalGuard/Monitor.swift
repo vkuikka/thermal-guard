@@ -394,7 +394,14 @@ final class Monitor: ObservableObject {
         onTick?()
 
         // During sleep the Mac wakes for short times with the lid closed, and this timer fires then.
-        if fansPaused { return }
+        if fansPaused {
+            // macOS does not always tell that the sleep ended: when the lid opens before the sleep has started,
+            // no wake notification comes. So the app also looks at the lid and the display.
+            guard !lid.isClosed, CGDisplayIsAsleep(CGMainDisplayID()) == 0 else { return }
+            asleep = false
+            lidClosed = false
+            resumeFans("lid open and display on")
+        }
         if fanMode == .curve, !forcedMax { followCurve() }
 
         // The fans stay at max until the alert ends, also when the level goes from Critical to Warning.
@@ -582,18 +589,24 @@ final class Monitor: ObservableObject {
     }
 
     func willSleep() {
+        if logReadings { print("sleep notification"); fflush(stdout) }
         asleep = true
         pauseFans("sleep")
     }
 
     func didWake() {
+        if logReadings { print("wake notification"); fflush(stdout) }
         asleep = false
         // A lid message can be lost during sleep.
         lidClosed = lid.isClosed
         resumeFans("wake")
     }
 
+    /// For `--test-sleep` and `--test-lid`: acts as if the lid is closed or open.
+    func simulateLid(closed: Bool) { lid.simulatedClosed = closed }
+
     func lidChanged(closed: Bool) {
+        if logReadings { print("lid message: \(closed ? "closed" : "open")"); fflush(stdout) }
         guard closed != lidClosed else { return }
         lidClosed = closed
         if closed { pauseFans("lid closed") } else { resumeFans("lid open") }

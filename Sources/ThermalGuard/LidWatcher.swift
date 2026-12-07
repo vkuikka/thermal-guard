@@ -12,6 +12,8 @@ final class LidWatcher {
 
     /// Called with true when the lid closes and the Mac will sleep, and with false when the lid opens.
     var onChange: (Bool) -> Void = { _ in }
+    /// For testing: the lid state that `isClosed` gives, in place of the real one.
+    var simulatedClosed: Bool?
     private var port: IONotificationPortRef?
     private var notifier: io_object_t = 0
     private var root: io_service_t = 0
@@ -32,6 +34,7 @@ final class LidWatcher {
 
     /// Reads the lid from the registry. False on a Mac without a lid, and with an external display in use.
     var isClosed: Bool {
+        if let simulatedClosed { return simulatedClosed }
         func flag(_ key: String) -> Bool {
             IORegistryEntryCreateCFProperty(root, key as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue() as? Bool ?? false
         }

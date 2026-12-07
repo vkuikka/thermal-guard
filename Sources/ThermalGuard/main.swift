@@ -52,13 +52,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // `ThermalGuard --test-sleep` acts as if the Mac goes to sleep 6 s after launch and wakes 14 s after launch.
         // Used to check the fans.
         if a.contains("--test-sleep") {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 6) { self.monitor.willSleep() }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 14) { self.monitor.didWake() }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 6) { self.monitor.simulateLid(closed: true); self.monitor.willSleep() }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 14) { self.monitor.simulateLid(closed: false); self.monitor.didWake() }
         }
         // `ThermalGuard --test-lid` does the same with the lid.
+        // `ThermalGuard --test-lost-wake` acts as a sleep after which macOS sends no wake notification.
+        if a.contains("--test-lost-wake") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 6) { self.monitor.simulateLid(closed: true); self.monitor.willSleep() }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 14) { self.monitor.simulateLid(closed: false) }
+        }
         if a.contains("--test-lid") {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 6) { self.monitor.lidChanged(closed: true) }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 14) { self.monitor.lidChanged(closed: false) }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 6) { self.monitor.simulateLid(closed: true); self.monitor.lidChanged(closed: true) }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 14) { self.monitor.simulateLid(closed: false); self.monitor.lidChanged(closed: false) }
         }
         // `ThermalGuard --stress-test` starts the stress test 3 s after launch. Used to record it.
         if a.contains("--stress-test") {
