@@ -171,9 +171,24 @@ final class BatteryTests: XCTestCase {
     func testUsesThePercentThatMacOSShows() throws {
         let b = try XCTUnwrap(BatteryMeter.reading([
             "CurrentCapacity": 3743, "MaxCapacity": 3980, "Voltage": 11846,
-        ], shownPercent: 99))
+        ], shown: (99, nil)))
         XCTAssertEqual(b.percent, 99)
         XCTAssertEqual(b.wattHours, 44.34, accuracy: 0.01)
+    }
+
+    /// The time left is macOS's estimate, not the battery chip's average of about one minute. While macOS has no
+    /// estimate yet, the app shows none.
+    func testUsesTheTimeLeftThatMacOSShows() throws {
+        let props: [String: Any] = [
+            "CurrentCapacity": 100, "MaxCapacity": 100, "AppleRawCurrentCapacity": 7790, "Voltage": 12960,
+            "ExternalConnected": false, "AvgTimeToEmpty": 624,
+        ]
+        XCTAssertEqual(try XCTUnwrap(BatteryMeter.reading(props, shown: (100, 1104))).macOSMinutesLeft, 1104)
+        XCTAssertNil(try XCTUnwrap(BatteryMeter.reading(props, shown: (100, nil))).macOSMinutesLeft)
+        XCTAssertEqual(try XCTUnwrap(BatteryMeter.reading(props)).macOSMinutesLeft, 624)
+        var adapter = props
+        adapter["ExternalConnected"] = true
+        XCTAssertNil(try XCTUnwrap(BatteryMeter.reading(adapter, shown: (100, 1104))).macOSMinutesLeft)
     }
 
     func testNoBatteryWithoutTheValues() {
