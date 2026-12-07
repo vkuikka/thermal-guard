@@ -130,8 +130,13 @@ final class Monitor: ObservableObject {
     private var appSetManual = false
     /// True while an alert has set the fans to max.
     private var forcedMax = false
-    /// True from the start of sleep until the Mac is fully awake. The app does not change the fans then.
+    /// True from the start of sleep until the Mac is fully awake.
     private var asleep = false
+    /// True while the lid is closed and the Mac will sleep.
+    private var lidClosed = false
+    private let lid = LidWatcher()
+    /// While this is true the fans are on Auto and the app does not change them.
+    private var fansPaused: Bool { asleep || lidClosed }
     /// For testing alerts: `ThermalGuard --simulate-cpu 99`.
     let simulatedCPU: Double? = {
         let a = CommandLine.arguments
@@ -265,7 +270,9 @@ final class Monitor: ObservableObject {
         if fanMode != .auto {
             if fans.helperInstalled { applyFanMode() } else { fanMode = .auto }
         }
-        // The lid closes, or the Mac goes to sleep in another way.
+        // The lid message comes at once when the lid closes. Sleep starts some seconds later.
+        lid.onChange = { [weak self] closed in self?.lidChanged(closed: closed) }
+        lid.start()
         let workspace = NSWorkspace.shared.notificationCenter
         workspace.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.willSleep() }
@@ -387,7 +394,7 @@ final class Monitor: ObservableObject {
         onTick?()
 
         // During sleep the Mac wakes for short times with the lid closed, and this timer fires then.
-        if asleep { return }
+        if fansPaused { return }
         if fanMode == .curve, !forcedMax { followCurve() }
 
         // The fans stay at max until the alert ends, also when the level goes from Critical to Warning.
@@ -558,20 +565,38 @@ final class Monitor: ObservableObject {
         if appSetManual { fans.autoNow() }
     }
 
-    /// Sets the fans to Auto before the Mac sleeps. A manual speed would stay through the sleep: the SMC keeps it
-    /// while the Mac wakes for short times with the lid closed.
-    func willSleep() {
-        asleep = true
+    /// Sets the fans to Auto when the lid closes or the Mac sleeps. A manual speed would stay through the sleep: the
+    /// SMC keeps it while the Mac wakes for short times with the lid closed.
+    private func pauseFans(_ reason: String) {
         forcedMax = false
         restoreFans()
-        if logReadings { print("sleep: fans to Auto"); fflush(stdout) }
+        if logReadings { print("\(reason): fans to Auto"); fflush(stdout) }
     }
 
-    /// Sets the saved fan mode again when the Mac is fully awake. An alert sets the fans to max again on the next reading.
+    /// Sets the saved fan mode again when the lid is open and the Mac is fully awake. An alert sets the fans to max
+    /// again on the next reading.
+    private func resumeFans(_ reason: String) {
+        guard !fansPaused else { return }
+        if fanMode != .auto, fans.helperInstalled { applyFanMode() }
+        if logReadings { print("\(reason): fan mode \(fanMode.rawValue)"); fflush(stdout) }
+    }
+
+    func willSleep() {
+        asleep = true
+        pauseFans("sleep")
+    }
+
     func didWake() {
         asleep = false
-        if fanMode != .auto, fans.helperInstalled { applyFanMode() }
-        if logReadings { print("wake: fan mode \(fanMode.rawValue)"); fflush(stdout) }
+        // A lid message can be lost during sleep.
+        lidClosed = lid.isClosed
+        resumeFans("wake")
+    }
+
+    func lidChanged(closed: Bool) {
+        guard closed != lidClosed else { return }
+        lidClosed = closed
+        if closed { pauseFans("lid closed") } else { resumeFans("lid open") }
     }
 
     /// Without a dock icon the app is only in the menu bar.

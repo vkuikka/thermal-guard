@@ -55,6 +55,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             DispatchQueue.main.asyncAfter(deadline: .now() + 6) { self.monitor.willSleep() }
             DispatchQueue.main.asyncAfter(deadline: .now() + 14) { self.monitor.didWake() }
         }
+        // `ThermalGuard --test-lid` does the same with the lid.
+        if a.contains("--test-lid") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 6) { self.monitor.lidChanged(closed: true) }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 14) { self.monitor.lidChanged(closed: false) }
+        }
         // `ThermalGuard --stress-test` starts the stress test 3 s after launch. Used to record it.
         if a.contains("--stress-test") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 3) { self.monitor.startStressTest() }
