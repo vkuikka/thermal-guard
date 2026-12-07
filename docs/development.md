@@ -234,7 +234,7 @@ Measure the tab switch times. For each switch it prints the time until the scree
 
 ## Screenshots
 
-The images in `docs/images` use `--demo`. Demo mode shows made-up readings, apps and a fan curve. It does not read the sensors, change the fans, send alerts or learn the CPU speed.
+The images in `docs/images` use `--demo`. Demo mode shows made-up readings, apps and a fan curve. It does not read the sensors, change the fans, change the login item, send alerts or learn the CPU speed. The readings have the sensors and power parts of the kind of Mac the app runs on, so the images taken on Apple silicon show the core groups, the Neural Engine and the power of each part of the chip. Open at login shows on, as in a new install.
 
 The app still saves settings that you change in demo mode. To keep your own settings apart, copy the app and give the copy its own bundle ID:
 
@@ -242,10 +242,18 @@ The app still saves settings that you change in demo mode. To keep your own sett
 cp -R dist/"Thermal Guard.app" /tmp/Demo.app
 /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier com.vkuikka.thermalguard.demo" /tmp/Demo.app/Contents/Info.plist
 codesign -f -s - /tmp/Demo.app
-open -n /tmp/Demo.app --args --demo --tab Status -fanMode Curve -chartRange 3600
+open -n /tmp/Demo.app --args --demo --tab Status -fanMode Curve -chartRange 3600 -AppleLocale en_US
 ```
 
-`-fanMode` and `-chartRange` set a setting for this launch only.
+`-fanMode` and `-chartRange` set a setting for this launch only. `-AppleLocale en_US` shows the times and numbers in the US format, for example "2:41PM" and "2,300 rpm".
+
+The images were taken on an M2 Pro in dark mode. For each tab:
+
+1. Open the demo copy on that tab, as above.
+2. Click the selected tab. The app is then active: the selected tab is blue and the background is darker, as when you open the app from the menu bar.
+3. Run `screencapture -o -W docs/images/<tab>.png` and click the popover. This saves only the popover window, without its shadow. The area outside its rounded shape is transparent and the inside is opaque, so the image looks the same on the light and dark pages of GitHub. A normal screenshot also has the desktop behind the corners.
+
+The README shows the images at 400 pixels wide, two in a row.
 
 ## Logo
 

@@ -380,8 +380,7 @@ struct ContentView: View {
     /// hottest core, and the hottest performance core and efficiency core. The other sensors show a bar.
     @ViewBuilder private var sensorGrid: some View {
         let byKey = Dictionary(monitor.snapshot.sensors.map { ($0.key, $0) }, uniquingKeysWith: { a, _ in a })
-        // The demo readings are from an Intel Mac, also on Apple silicon.
-        let appleSilicon = SMCReader.isAppleSilicon && !Demo.isOn
+        let appleSilicon = SMCReader.isAppleSilicon
         // On Apple silicon, a group of cores without a reading is off: macOS turns off idle cores.
         let cores: [(name: String, celsius: Double?)] = appleSilicon
             ? [("\(SMCReader.fastestCoreName) cores", "Pcores"), ("Efficiency cores", "Ecores")].filter { SMCReader.hasGroup($0.1) }
@@ -491,7 +490,7 @@ struct ContentView: View {
                         } else {
                             Button("Stress test") { monitor.startStressTest() }
                                 .controlSize(.small)
-                                .disabled(Demo.isOn || monitor.sensorSearchEnds != nil)
+                                .disabled(monitor.sensorSearchEnds != nil)
                                 .help("Runs the chip at full load for \(Int(monitor.stressTest.seconds)) s to find the highest power")
                             Button("Reset") { monitor.resetPowerPeaks() }
                                 .controlSize(.small)

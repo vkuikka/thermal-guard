@@ -560,6 +560,8 @@ final class Monitor: ObservableObject {
     var openAtLogin: Bool {
         get { openAtLoginSaved }
         set {
+            // Demo mode changes no login item.
+            if Demo.isOn { openAtLoginSaved = newValue; return }
             do {
                 if newValue { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
             } catch { fans.lastError = "Open at login: \(error.localizedDescription)" }
@@ -583,7 +585,9 @@ final class Monitor: ObservableObject {
     /// On the first launch of a new install from an Applications folder, the app turns Open at login on.
     /// An install with settings from an older version keeps its setting, because the user may have turned it off.
     private func readOpenAtLogin() {
-        let turnOn = isNewInstall && !Demo.isOn && Self.isInApplicationsFolder
+        // Demo mode shows the setting of a new install, which is on.
+        if Demo.isOn { openAtLoginSaved = true; return }
+        let turnOn = isNewInstall && Self.isInApplicationsFolder
         // With a saved setting, the next launch does not count as a new install.
         if turnOn { UserDefaults.standard.set(true, forKey: "openAtLoginByDefault") }
         DispatchQueue.global(qos: .utility).async {
