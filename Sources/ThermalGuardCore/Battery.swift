@@ -1,5 +1,6 @@
 import Foundation
 import IOKit
+import IOKit.ps
 
 /// The state of the battery, from the battery's own chip ("AppleSmartBattery" in the I/O Registry). Intel and Apple
 /// silicon Macs have it. A Mac without a battery has none.
@@ -35,18 +36,33 @@ public enum BatteryMeter {
         var props: Unmanaged<CFMutableDictionary>?
         guard IORegistryEntryCreateCFProperties(service, &props, kCFAllocatorDefault, 0) == KERN_SUCCESS,
               let dict = props?.takeRetainedValue() as? [String: Any] else { return nil }
-        return reading(dict)
+        return reading(dict, shownPercent: shownPercent())
+    }
+
+    /// The percent that macOS shows in the menu bar. On a 2020 Intel MacBook Pro the battery's own chip said 94%
+    /// (3743 of 3980 mAh) while macOS showed 99%.
+    static func shownPercent() -> Int? {
+        guard let info = IOPSCopyPowerSourcesInfo()?.takeRetainedValue(),
+              let list = IOPSCopyPowerSourcesList(info)?.takeRetainedValue() as? [CFTypeRef] else { return nil }
+        for source in list {
+            guard let d = IOPSGetPowerSourceDescription(info, source)?.takeUnretainedValue() as? [String: Any],
+                  d[kIOPSTypeKey] as? String == kIOPSInternalBatteryType,
+                  let percent = d[kIOPSCurrentCapacityKey] as? Int else { continue }
+            return percent
+        }
+        return nil
     }
 
     /// Reads the properties of "AppleSmartBattery". On Apple silicon "CurrentCapacity" is in percent and
     /// "AppleRawCurrentCapacity" in mAh. Older Intel Macs have only mAh in "CurrentCapacity" and "MaxCapacity".
-    static func reading(_ p: [String: Any]) -> BatteryReading? {
+    /// `shownPercent` is the percent that macOS shows. Without it the percent is from the battery's own chip.
+    static func reading(_ p: [String: Any], shownPercent: Int? = nil) -> BatteryReading? {
         func int(_ key: String) -> Int? { (p[key] as? NSNumber)?.intValue }
         guard let current = int("CurrentCapacity"), let max = int("MaxCapacity"), max > 0,
               let mV = int("Voltage"), mV > 0 else { return nil }
         let mAh = int("AppleRawCurrentCapacity") ?? (max > 100 ? current : nil)
         guard let mAh else { return nil }
-        let percent = max == 100 ? current : Int((Double(current) / Double(max) * 100).rounded())
+        let percent = shownPercent ?? (max == 100 ? current : Int((Double(current) / Double(max) * 100).rounded()))
         let onBattery = !((p["ExternalConnected"] as? Bool) ?? false)
         // 65535 means that macOS has no estimate yet.
         let minutes = onBattery ? int("AvgTimeToEmpty").flatMap { $0 > 0 && $0 < 65535 ? $0 : nil } : nil

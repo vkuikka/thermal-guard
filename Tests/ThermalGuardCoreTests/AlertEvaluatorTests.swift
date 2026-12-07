@@ -167,6 +167,15 @@ final class BatteryTests: XCTestCase {
         XCTAssertNil(b.macOSMinutesLeft)
     }
 
+    /// The app shows the percent that macOS shows, not the one from the battery's own chip.
+    func testUsesThePercentThatMacOSShows() throws {
+        let b = try XCTUnwrap(BatteryMeter.reading([
+            "CurrentCapacity": 3743, "MaxCapacity": 3980, "Voltage": 11846,
+        ], shownPercent: 99))
+        XCTAssertEqual(b.percent, 99)
+        XCTAssertEqual(b.wattHours, 44.34, accuracy: 0.01)
+    }
+
     func testNoBatteryWithoutTheValues() {
         XCTAssertNil(BatteryMeter.reading([:]))
         XCTAssertNil(BatteryMeter.reading(["CurrentCapacity": 70, "MaxCapacity": 100, "Voltage": 11878]))
