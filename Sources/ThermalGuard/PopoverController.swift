@@ -103,9 +103,6 @@ final class PopoverController: NSViewController {
     private func page(for tab: WindowTab) -> NSViewController {
         if let page = pages[tab] { return page }
         let relay = PageRelay(monitor: monitor)
-        // New readings can change the height of the page, for example when the Sensors page gets
-        // all sensors. The size is checked after SwiftUI has made the change.
-        relay.didSend = { [weak self] in DispatchQueue.main.async { self?.updateSize() } }
         let page = NSHostingController(rootView: ContentView(relay: relay, tab: tab))
         pages[tab] = page
         relays[tab] = relay
@@ -140,30 +137,55 @@ final class PopoverController: NSViewController {
             vc.view.topAnchor.constraint(equalTo: container.topAnchor),
             vc.view.leadingAnchor.constraint(equalTo: container.leadingAnchor),
         ])
+        watchSize(vc)
     }
 
     private func add(_ vc: NSViewController, at index: Int) {
         (vc as? any HostingSizing)?.useContentSize()
         addChild(vc)
         stack.insertArrangedSubview(vc.view, at: index)
+        watchSize(vc)
     }
 
-    override func preferredContentSizeDidChange(for viewController: NSViewController) {
-        if viewController.view.isHidden { return }
-        updateSize()
+    /// Sets the popover size again when the view gets a new size, for example when the Sensors page gets all
+    /// sensors or the stress test shows its step. A new reading that changes only numbers does not change the
+    /// size, so the popover is not measured on each reading. AppKit calls `preferredContentSizeDidChange(for:)`
+    /// only for presented view controllers, not for children like these.
+    private func watchSize(_ vc: NSViewController) {
+        vc.view.postsFrameChangedNotifications = true
+        sizeObservers.append(NotificationCenter.default.addObserver(
+            forName: NSView.frameDidChangeNotification, object: vc.view, queue: .main
+        ) { [weak self, weak vc] _ in
+            MainActor.assumeIsolated {
+                guard let self, let vc, !vc.view.isHidden, vc.parent === self, !self.sizeUpdateQueued else { return }
+                // The frame changes during a layout pass. A size change in the middle of it put the page at the
+                // bottom of the popover, so the size is set after the pass.
+                self.sizeUpdateQueued = true
+                DispatchQueue.main.async {
+                    self.sizeUpdateQueued = false
+                    self.updateSize()
+                }
+            }
+        })
     }
+
+    private var sizeObservers: [NSObjectProtocol] = []
+    private var sizeUpdateQueued = false
 
     /// The popover follows `preferredContentSize`. The height is the SwiftUI height of each part.
     /// The fitting size of the stack view was sometimes too small. The page was then squeezed.
     private func updateSize() {
         guard let page = current else { return }
+        let start = DispatchTime.now().uptimeNanoseconds
         let pageHeight = idealHeight(page)
         if let tab = currentTab { heights[tab] = pageHeight }
         if containerHeight.constant != pageHeight { containerHeight.constant = pageHeight }
         let height = children.filter { !$0.view.isHidden && $0.view.superview != nil }.map(idealHeight).reduce(0, +)
         let size = NSSize(width: MenuBarItem.popoverWidth, height: height)
         if logSizes {
-            print("size page \(pageHeight) total \(height) popover \(view.window?.contentView?.frame.height ?? 0)"); fflush(stdout)
+            let ms = Double(DispatchTime.now().uptimeNanoseconds - start) / 1e6
+            print("size page \(pageHeight) total \(height) popover \(view.window?.contentView?.frame.height ?? 0) in \(String(format: "%.2f", ms)) ms")
+            fflush(stdout)
         }
         if preferredContentSize != size { preferredContentSize = size }
     }

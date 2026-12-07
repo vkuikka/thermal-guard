@@ -21,6 +21,8 @@ swift test            # tests for the alert rules, fan modes, the fan curve and 
 
 The popover has four tabs. The app makes the page of each tab 2 seconds after launch and keeps it. So a tab opens in about 20 to 60 ms. If a tab is opened before its page is made, gray blocks show in its place for a moment. A hidden page and a closed popover do not redraw on new readings. A page that is shown again first appears as it was and gets the new readings 30 ms later.
 
+The popover measures the height of its parts only when one of them changes size, for example when the Sensors page gets all sensors after launch. One measurement takes 0.05 to 1.5 ms on an i5-1038NG7. Before 1.2 it measured after each change of `Monitor`, about 10 times per reading. AppKit calls `preferredContentSizeDidChange(for:)` only for presented view controllers, so the app watches the frames of the pages instead. With `--log`, the app prints each measurement and its time.
+
 ## Readings and CPU use
 
 Sensor reads, `ps` and the fan helper are on background queues. They never block the popover. The app reads the CPU temperature every 2 seconds. While the popover is closed, it measures the CPU speed, reads the power and reads the fans only every 10 seconds. With the popover closed, the app uses less than 0.5% of one core on an i5-1038NG7, and about 0.3% on an M2 Pro in Low Power Mode.

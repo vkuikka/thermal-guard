@@ -85,8 +85,6 @@ final class PageRelay: ObservableObject {
     private var changeObserver: AnyCancellable?
     private var isShown = true
     private var missedChange = false
-    /// Called after each change that the relay passes on.
-    var didSend: (() -> Void)?
 
     init(monitor: Monitor) {
         self.monitor = monitor
@@ -116,7 +114,6 @@ final class PageRelay: ObservableObject {
 
     private func send() {
         objectWillChange.send()
-        didSend?()
     }
 }
 
