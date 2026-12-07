@@ -49,6 +49,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if a.contains("--test-alert") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 2) { self.monitor.testAlert() }
         }
+        // `ThermalGuard --test-sleep` acts as if the Mac goes to sleep 6 s after launch and wakes 14 s after launch.
+        // Used to check the fans.
+        if a.contains("--test-sleep") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 6) { self.monitor.willSleep() }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 14) { self.monitor.didWake() }
+        }
         // `ThermalGuard --stress-test` starts the stress test 3 s after launch. Used to record it.
         if a.contains("--stress-test") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 3) { self.monitor.startStressTest() }

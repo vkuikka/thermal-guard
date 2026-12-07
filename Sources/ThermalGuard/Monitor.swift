@@ -130,6 +130,8 @@ final class Monitor: ObservableObject {
     private var appSetManual = false
     /// True while an alert has set the fans to max.
     private var forcedMax = false
+    /// True from the start of sleep until the Mac is fully awake. The app does not change the fans then.
+    private var asleep = false
     /// For testing alerts: `ThermalGuard --simulate-cpu 99`.
     let simulatedCPU: Double? = {
         let a = CommandLine.arguments
@@ -263,6 +265,14 @@ final class Monitor: ObservableObject {
         if fanMode != .auto {
             if fans.helperInstalled { applyFanMode() } else { fanMode = .auto }
         }
+        // The lid closes, or the Mac goes to sleep in another way.
+        let workspace = NSWorkspace.shared.notificationCenter
+        workspace.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.willSleep() }
+        }
+        workspace.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.didWake() }
+        }
         tick()
         let t = Timer(timeInterval: Self.interval, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.tick() }
@@ -376,6 +386,8 @@ final class Monitor: ObservableObject {
         }
         onTick?()
 
+        // During sleep the Mac wakes for short times with the lid closed, and this timer fires then.
+        if asleep { return }
         if fanMode == .curve, !forcedMax { followCurve() }
 
         // The fans stay at max until the alert ends, also when the level goes from Critical to Warning.
@@ -544,6 +556,22 @@ final class Monitor: ObservableObject {
     /// Gives fan control back to macOS. Called on quit so a low fixed speed does not stay after the app is gone.
     func restoreFans() {
         if appSetManual { fans.autoNow() }
+    }
+
+    /// Sets the fans to Auto before the Mac sleeps. A manual speed would stay through the sleep: the SMC keeps it
+    /// while the Mac wakes for short times with the lid closed.
+    func willSleep() {
+        asleep = true
+        forcedMax = false
+        restoreFans()
+        if logReadings { print("sleep: fans to Auto"); fflush(stdout) }
+    }
+
+    /// Sets the saved fan mode again when the Mac is fully awake. An alert sets the fans to max again on the next reading.
+    func didWake() {
+        asleep = false
+        if fanMode != .auto, fans.helperInstalled { applyFanMode() }
+        if logReadings { print("wake: fan mode \(fanMode.rawValue)"); fflush(stdout) }
     }
 
     /// Without a dock icon the app is only in the menu bar.

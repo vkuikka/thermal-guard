@@ -107,6 +107,8 @@ The heat level says how hot macOS thinks the Mac is. Apple calls it "thermal pre
 
 The curve has 4 points. Between two points the speed is a straight line. 0% is the lowest speed of each fan and 100% the highest. Ramp up is the time from the lowest to the highest speed, 4 s by default. Ramp down is the time back, 20 s by default. The app calls the helper only when the speed of a fan changes by 50 rpm or more. When the app quits, it sets the fans to Auto. This also happens on `kill`. On launch, the app sets the saved mode again.
 
+Before the Mac sleeps, for example when the lid closes, the app also sets the fans to Auto. During sleep a Mac wakes for short times with the lid closed, and the SMC would keep a manual speed then. The app does not change the fans until the Mac is fully awake. Then it sets the saved mode again.
+
 ## Fan helper
 
 macOS does not let normal apps change the fan speed. "Allow fan control" in Settings asks for the admin password once and installs a helper with admin rights. The helper can set the fans to Auto, set them to Max, set a speed for one fan, and check that it works. It can do nothing else.
@@ -229,6 +231,7 @@ Measure the tab switch times. For each switch it prints the time until the scree
 | `--preview-curve` | Shows the fan curve chart in every fan mode. |
 | `--demo` | Shows made-up readings, for screenshots. |
 | `--stress-test` | Starts the stress test 3 s after launch. With `--log`, the app prints the Neural Engine keys that the test found. |
+| `--test-sleep` | Acts as if the Mac goes to sleep 6 s after launch and wakes 14 s after launch. With `--log`, the app prints both. |
 | `--all-sensors` | Opens the All Sensors window at launch. |
 | `--forget-neural-keys` | Deletes the saved Neural Engine keys and ignores the keys known from the chip name, so the Sensors tab shows the "Find sensor" button as on a chip that no table covers. |
 
