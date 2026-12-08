@@ -44,6 +44,9 @@ struct StretchSegments<Value: Hashable>: NSViewRepresentable {
                                          target: context.coordinator, action: #selector(Coordinator.changed(_:)))
         control.segmentDistribution = .fillEqually
         control.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        // With equal segments the natural width is the widest label times the number of segments. Without this,
+        // long labels make the control wider than the row, and the page wider than the popover.
+        control.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         return control
     }
 
