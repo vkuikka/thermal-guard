@@ -712,7 +712,7 @@ struct ContentView: View {
                     .pickerStyle(.segmented)
                     .labelsHidden()
                     .fixedSize()
-                    InfoButton(text: "Thermal Guard gives the fans back to macOS when the lid is closed or the Mac sleeps. With \"Screen locked\" it also does this while the screen is locked. After that it sets your fan speed again.")
+                    InfoButton(text: "With \"Lid closed\", Thermal Guard gives the fans back to macOS when the lid is closed or the Mac sleeps. With \"Screen locked\" it also does this while the screen is locked. After that it sets your fan speed again. With \"Never\" the fans keep your speed, also with the lid closed.")
                 }
             }
             ForEach(monitor.snapshot.fans) { f in

@@ -25,6 +25,8 @@ enum MaxFansAt: String, CaseIterable, Identifiable {
 
 /// When the app gives the fans back to macOS. The saved fan mode is set again when this ends.
 enum FansAutoWhen: String, CaseIterable, Identifiable {
+    /// The app keeps the fan mode also with the lid closed. During sleep the SMC keeps the last speed.
+    case never = "Never"
     /// The lid is closed or the Mac sleeps.
     case lidClosed = "Lid closed"
     /// Also while the screen is locked or another user is logged in.
@@ -148,7 +150,13 @@ final class Monitor: ObservableObject {
     private var lidClosed = false
     private let lid = LidWatcher()
     /// While this is true the fans are on Auto and the app does not change them.
-    private var fansPaused: Bool { asleep || lidClosed || (fansAutoWhen == .screenLocked && screenLocked) }
+    private var fansPaused: Bool {
+        switch fansAutoWhen {
+        case .never: false
+        case .lidClosed: asleep || lidClosed
+        case .screenLocked: asleep || lidClosed || screenLocked
+        }
+    }
     /// True while the screen is locked or another user is logged in.
     private var screenLocked = false
     /// For `--test-lock`: the lock state that `isScreenLocked` gives, in place of the real one.
@@ -601,6 +609,7 @@ final class Monitor: ObservableObject {
     /// Sets the fans to Auto when the lid closes or the Mac sleeps. A manual speed would stay through the sleep: the
     /// SMC keeps it while the Mac wakes for short times with the lid closed.
     private func pauseFans(_ reason: String) {
+        guard fansAutoWhen != .never else { return }
         forcedMax = false
         restoreFans()
         if logReadings { print("\(reason): fans to Auto"); fflush(stdout) }
