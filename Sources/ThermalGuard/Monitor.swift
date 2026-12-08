@@ -228,7 +228,18 @@ final class Monitor: ObservableObject {
     /// The app shows the CPU speed only where it can measure it, and in demo mode for screenshots.
     var showsSpeed: Bool { CPUSpeed.canMeasure || Demo.isOn }
 
-    var cpu: Double? { simulatedCPU ?? snapshot.cpuCelsius }
+    /// `--simulate-from 10` makes `--simulate-cpu` start 10 s after launch. Used to check a warning that starts
+    /// while the popover is open.
+    private let simulateFrom: Date? = {
+        let a = CommandLine.arguments
+        guard let i = a.firstIndex(of: "--simulate-from"), i + 1 < a.count, let s = Double(a[i + 1]) else { return nil }
+        return Date().addingTimeInterval(s)
+    }()
+
+    var cpu: Double? {
+        if let simulatedCPU, simulateFrom.map({ Date() >= $0 }) ?? true { return simulatedCPU }
+        return snapshot.cpuCelsius
+    }
 
     init() {
         var s = AlertSettings()

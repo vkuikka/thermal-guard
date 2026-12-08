@@ -76,7 +76,10 @@ final class PopoverController: NSViewController {
         stack.addArrangedSubview(container)
         container.widthAnchor.constraint(equalToConstant: MenuBarItem.popoverWidth).isActive = true
         containerHeight.isActive = true
-        add(NSHostingController(rootView: ErrorFooter(fans: monitor.fans)), at: 2)
+        add(NSHostingController(rootView: ErrorFooter(fans: monitor.fans) { [weak self] in self?.queueSizeUpdate() }), at: 2)
+        // The frame of the bar does not change when the alert banner appears in an open popover: the popover
+        // keeps the old size, and the banner and the page overlap. So the bar tells its new SwiftUI height.
+        barRelay.onHeightChange = { [weak self] in self?.queueSizeUpdate() }
         // The first page is made now. The popover then opens with its content and the right size.
         swap(to: page(for: monitor.tab), tab: monitor.tab)
         tabObserver = monitor.$tab.dropFirst().removeDuplicates().sink { [weak self] tab in self?.open(tab) }
@@ -157,16 +160,21 @@ final class PopoverController: NSViewController {
             forName: NSView.frameDidChangeNotification, object: vc.view, queue: .main
         ) { [weak self, weak vc] _ in
             MainActor.assumeIsolated {
-                guard let self, let vc, !vc.view.isHidden, vc.parent === self, !self.sizeUpdateQueued else { return }
-                // The frame changes during a layout pass. A size change in the middle of it put the page at the
-                // bottom of the popover, so the size is set after the pass.
-                self.sizeUpdateQueued = true
-                DispatchQueue.main.async {
-                    self.sizeUpdateQueued = false
-                    self.updateSize()
-                }
+                guard let self, let vc, !vc.view.isHidden, vc.parent === self else { return }
+                self.queueSizeUpdate()
             }
         })
+    }
+
+    /// The frame changes during a layout pass. A size change in the middle of it put the page at the bottom of the
+    /// popover, so the size is set after the pass.
+    private func queueSizeUpdate() {
+        guard !sizeUpdateQueued else { return }
+        sizeUpdateQueued = true
+        DispatchQueue.main.async {
+            self.sizeUpdateQueued = false
+            self.updateSize()
+        }
     }
 
     private var sizeObservers: [NSObjectProtocol] = []

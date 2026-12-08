@@ -29,6 +29,8 @@ struct TabBar: View {
         .padding([.horizontal, .top], 16)
         .padding(.bottom, 10)
         .frame(width: MenuBarItem.popoverWidth, alignment: .leading)
+        // The alert banner makes the bar taller. The popover must then grow.
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { _ in relay.onHeightChange() }
     }
 }
 
@@ -52,13 +54,18 @@ struct AlertBanner: View {
 /// The last fan control error under the page.
 struct ErrorFooter: View {
     @ObservedObject var fans: FanController
+    /// Called when the error appears, changes its height or goes away.
+    var onHeightChange: () -> Void = {}
 
     var body: some View {
-        if let e = fans.lastError {
-            Text(e).foregroundStyle(.red).font(.callout).textSelection(.enabled)
-                .padding([.horizontal, .bottom], 16)
-                .frame(width: MenuBarItem.popoverWidth, alignment: .leading)
+        VStack(spacing: 0) {
+            if let e = fans.lastError {
+                Text(e).foregroundStyle(.red).font(.callout).textSelection(.enabled)
+                    .padding([.horizontal, .bottom], 16)
+                    .frame(width: MenuBarItem.popoverWidth, alignment: .leading)
+            }
         }
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { _ in onHeightChange() }
     }
 }
 
@@ -85,6 +92,8 @@ final class PageRelay: ObservableObject {
     private var changeObserver: AnyCancellable?
     private var isShown = true
     private var missedChange = false
+    /// Called when the view of the tab bar gets a new height.
+    var onHeightChange: () -> Void = {}
 
     init(monitor: Monitor) {
         self.monitor = monitor

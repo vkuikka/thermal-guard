@@ -236,6 +236,7 @@ Measure the tab switch times. For each switch it prints the time until the scree
 | `--test-sleep` | Acts as if the Mac goes to sleep 6 s after launch and wakes 14 s after launch. With `--log`, the app prints both. |
 | `--test-lost-wake` | Acts as if the Mac starts to sleep 6 s after launch and the lid opens 14 s after launch, with no wake notification. |
 | `--test-lid-sleep` | Acts as a real lid close: the sleep notification comes while the app handles the lid message. The lid opens 14 s after launch, with no wake notification. |
+| `--simulate-from 10` | With `--simulate-cpu`: the simulated temperature starts 10 s after launch. With `--open-later Status`, the warning then starts while the popover is open. |
 | `--test-lock` | Acts as if the screen locks 6 s after launch and unlocks 14 s after launch. |
 | `--test-lid` | Acts as if the lid closes 6 s after launch and opens 14 s after launch. With `--log`, the app prints both. |
 | `--all-sensors` | Opens the All Sensors window at launch. |
