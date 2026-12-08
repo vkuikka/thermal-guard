@@ -669,7 +669,7 @@ struct ContentView: View {
                 HStack {
                     Text("Fans")
                     if fans.helperInstalled {
-                        InfoButton(text: "Thermal Guard changes the fan speed with a small helper that has admin rights. When the app quits, the fans go back to Auto.\n\n\"Auto when\" sets when Thermal Guard gives the fans back to macOS: when the lid is closed or the Mac sleeps, also while the screen is locked, or never. After that it sets your fan speed again.",
+                        InfoButton(text: "Thermal Guard changes the fan speed with a small helper that has admin rights. When the app quits, the fans go back to Auto.\n\n\"Fans to Auto when\" sets when Thermal Guard gives the fans back to macOS: when the lid is closed or the Mac sleeps, also while the screen is locked, or never. After that it sets your fan speed again.",
                                    button: ("Stop allowing fan control", { fans.uninstall() }))
                     }
                 }
@@ -715,7 +715,9 @@ struct ContentView: View {
                     .onChange(of: monitor.fanMode) { monitor.applyFanMode() }
                 }
                 HStack {
-                    Text("Auto when").frame(width: 80, alignment: .leading)
+                    // The same wording as "Fans to max at" under Alerts. The label is wider than the 80 pt of the
+                    // other labels, so the options get the rest of the row.
+                    Text("Fans to Auto when").fixedSize()
                     // Fills the row, so the three options have the width of the fan bars below.
                     StretchSegments(options: FansAutoWhen.allCases.map { ($0.rawValue, $0) }, selection: bind(\.fansAutoWhen))
                 }
