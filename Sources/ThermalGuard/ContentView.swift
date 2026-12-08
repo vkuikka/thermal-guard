@@ -26,7 +26,8 @@ struct TabBar: View {
                 .help("Quit Thermal Guard")
             }
         }
-        .padding([.horizontal, .top], 16)
+        // The same margin as the pages have, so the banner and the tabs start at the left edge of the boxes below.
+        .padding([.horizontal, .top], 12)
         .padding(.bottom, 10)
         .frame(width: MenuBarItem.popoverWidth, alignment: .leading)
         // The alert banner makes the bar taller. The popover must then grow.
@@ -61,7 +62,7 @@ struct ErrorFooter: View {
         VStack(spacing: 0) {
             if let e = fans.lastError {
                 Text(e).foregroundStyle(.red).font(.callout).textSelection(.enabled)
-                    .padding([.horizontal, .bottom], 16)
+                    .padding([.horizontal, .bottom], 12)
                     .frame(width: MenuBarItem.popoverWidth, alignment: .leading)
             }
         }
