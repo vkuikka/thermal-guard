@@ -659,7 +659,7 @@ struct ContentView: View {
                 HStack {
                     Text("Fans")
                     if fans.helperInstalled {
-                        InfoButton(text: "Thermal Guard changes the fan speed with a small helper that has admin rights. When the app quits, the fans go back to Auto.",
+                        InfoButton(text: "Thermal Guard changes the fan speed with a small helper that has admin rights. When the app quits, the fans go back to Auto.\n\n\"Auto when\" sets when Thermal Guard gives the fans back to macOS: when the lid is closed or the Mac sleeps, also while the screen is locked, or never. After that it sets your fan speed again.",
                                    button: ("Stop allowing fan control", { fans.uninstall() }))
                     }
                 }
@@ -706,13 +706,8 @@ struct ContentView: View {
                 }
                 HStack {
                     Text("Auto when").frame(width: 80, alignment: .leading)
-                    Picker("Auto when", selection: bind(\.fansAutoWhen)) {
-                        ForEach(FansAutoWhen.allCases) { Text($0.rawValue).tag($0) }
-                    }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
-                    .fixedSize()
-                    InfoButton(text: "With \"Lid closed\", Thermal Guard gives the fans back to macOS when the lid is closed or the Mac sleeps. With \"Screen locked\" it also does this while the screen is locked. After that it sets your fan speed again. With \"Never\" the fans keep your speed, also with the lid closed.")
+                    // Fills the row, so the three options have the width of the fan bars below.
+                    StretchSegments(options: FansAutoWhen.allCases.map { ($0.rawValue, $0) }, selection: bind(\.fansAutoWhen))
                 }
             }
             ForEach(monitor.snapshot.fans) { f in
