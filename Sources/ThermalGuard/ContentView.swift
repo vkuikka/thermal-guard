@@ -669,7 +669,7 @@ struct ContentView: View {
                 HStack {
                     Text("Fans")
                     if fans.helperInstalled {
-                        InfoButton(text: "Thermal Guard changes the fan speed with a small helper that has admin rights. When the app quits, the fans go back to Auto.\n\n\"Fans to Auto when\" sets when Thermal Guard gives the fans back to macOS: when the lid is closed or the Mac sleeps, also while the screen is locked, or never. After that it sets your fan speed again.",
+                        InfoButton(text: "Thermal Guard changes the fan speed with a small helper that has admin rights. When the app quits, the fans go back to Auto.\n\n\"Fans to Auto when\" sets when Thermal Guard gives the fans back to macOS. \"Mac sleeps\": when the Mac goes to sleep, for example when you close the lid. \"Screen locks\": also while the screen is locked. \"Never\": the fans always keep your speed. A closed lid with another display in use is not sleep. Afterwards Thermal Guard sets your fan speed again.",
                                    button: ("Stop allowing fan control", { fans.uninstall() }))
                     }
                 }

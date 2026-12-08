@@ -25,12 +25,13 @@ enum MaxFansAt: String, CaseIterable, Identifiable {
 
 /// When the app gives the fans back to macOS. The saved fan mode is set again when this ends.
 enum FansAutoWhen: String, CaseIterable, Identifiable {
-    /// The app keeps the fan mode also with the lid closed. During sleep the SMC keeps the last speed.
+    /// The app keeps the fan mode always. During sleep the SMC keeps the last speed.
     case never = "Never"
-    /// The lid is closed or the Mac sleeps.
-    case lidClosed = "Lid closed"
+    /// From the moment the Mac starts to sleep, for example when the lid closes with no other display in use.
+    /// A closed lid with another display in use is not sleep, and the fans keep their mode.
+    case sleep = "Mac sleeps"
     /// Also while the screen is locked or another user is logged in.
-    case screenLocked = "Screen locked"
+    case lock = "Screen locks"
     var id: String { rawValue }
 }
 
@@ -146,15 +147,15 @@ final class Monitor: ObservableObject {
     private var forcedMax = false
     /// True from the start of sleep until the Mac is fully awake.
     private var asleep = false
-    /// True while the lid is closed and the Mac will sleep.
+    /// True while the lid is closed and the Mac will sleep. False while the lid is closed with another display in use.
     private var lidClosed = false
     private let lid = LidWatcher()
     /// While this is true the fans are on Auto and the app does not change them.
     private var fansPaused: Bool {
         switch fansAutoWhen {
         case .never: false
-        case .lidClosed: asleep || lidClosed
-        case .screenLocked: asleep || lidClosed || screenLocked
+        case .sleep: asleep || lidClosed
+        case .lock: asleep || lidClosed || screenLocked
         }
     }
     /// True while the screen is locked or another user is logged in.
@@ -248,7 +249,7 @@ final class Monitor: ObservableObject {
         settings = s
         evaluator = AlertEvaluator(settings: s)
         maxFansAt = UserDefaults.standard.string(forKey: "maxFansAt").flatMap(MaxFansAt.init) ?? .critical
-        fansAutoWhen = UserDefaults.standard.string(forKey: "fansAutoWhen").flatMap(FansAutoWhen.init) ?? .screenLocked
+        fansAutoWhen = UserDefaults.standard.string(forKey: "fansAutoWhen").flatMap(FansAutoWhen.init) ?? .lock
         showInDock = UserDefaults.standard.object(forKey: "showInDock") as? Bool ?? false
         keepMusicClosed = UserDefaults.standard.bool(forKey: "keepMusicClosed")
         playSpotifyInstead = UserDefaults.standard.bool(forKey: "playSpotifyInstead")
@@ -666,7 +667,7 @@ final class Monitor: ObservableObject {
     func screenLockChanged(locked: Bool) {
         if logReadings { print("lock message: \(locked ? "locked" : "unlocked")"); fflush(stdout) }
         screenLocked = locked
-        guard fansAutoWhen == .screenLocked else { return }
+        guard fansAutoWhen == .lock else { return }
         if locked { pauseFans("screen locked") } else { resumeFans("screen unlocked") }
     }
 
