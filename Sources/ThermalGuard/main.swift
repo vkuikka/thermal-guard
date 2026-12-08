@@ -71,6 +71,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             DispatchQueue.main.asyncAfter(deadline: .now() + 14) { self.monitor.simulateLid(closed: false) }
         }
+        // `ThermalGuard --test-lock` acts as if the screen locks 6 s after launch and unlocks 14 s after launch.
+        if a.contains("--test-lock") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 6) { self.monitor.simulateLock(true) }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 14) { self.monitor.simulateLock(false) }
+        }
         if a.contains("--test-lid") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 6) { self.monitor.simulateLid(closed: true); self.monitor.lidChanged(closed: true) }
             DispatchQueue.main.asyncAfter(deadline: .now() + 14) { self.monitor.simulateLid(closed: false); self.monitor.lidChanged(closed: false) }

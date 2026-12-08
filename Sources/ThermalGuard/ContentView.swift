@@ -704,6 +704,16 @@ struct ContentView: View {
                     .fixedSize()
                     .onChange(of: monitor.fanMode) { monitor.applyFanMode() }
                 }
+                HStack {
+                    Text("Auto when").frame(width: 80, alignment: .leading)
+                    Picker("Auto when", selection: bind(\.fansAutoWhen)) {
+                        ForEach(FansAutoWhen.allCases) { Text($0.rawValue).tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .fixedSize()
+                    InfoButton(text: "Thermal Guard gives the fans back to macOS when the lid is closed or the Mac sleeps. With \"Screen locked\" it also does this while the screen is locked. After that it sets your fan speed again.")
+                }
             }
             ForEach(monitor.snapshot.fans) { f in
                 HStack(alignment: .top) {

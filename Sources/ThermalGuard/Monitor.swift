@@ -23,6 +23,15 @@ enum MaxFansAt: String, CaseIterable, Identifiable {
     }
 }
 
+/// When the app gives the fans back to macOS. The saved fan mode is set again when this ends.
+enum FansAutoWhen: String, CaseIterable, Identifiable {
+    /// The lid is closed or the Mac sleeps.
+    case lidClosed = "Lid closed"
+    /// Also while the screen is locked or another user is logged in.
+    case screenLocked = "Screen locked"
+    var id: String { rawValue }
+}
+
 /// Time range of the charts. One setting for both charts.
 enum ChartRange: Int, CaseIterable, Identifiable {
     case fiveMinutes = 300, fifteenMinutes = 900, oneHour = 3600, sixHours = 21600
@@ -67,6 +76,9 @@ final class Monitor: ObservableObject {
     @Published private(set) var level: AlertLevel = .normal
     @Published var settings: AlertSettings { didSet { evaluator.settings = settings; save() } }
     @Published var maxFansAt: MaxFansAt { didSet { UserDefaults.standard.set(maxFansAt.rawValue, forKey: "maxFansAt") } }
+    @Published var fansAutoWhen: FansAutoWhen {
+        didSet { UserDefaults.standard.set(fansAutoWhen.rawValue, forKey: "fansAutoWhen") }
+    }
     @Published var fanMode: FanMode { didSet { UserDefaults.standard.set(fanMode.rawValue, forKey: "fanMode") } }
     @Published var fanCurve: FanCurve {
         didSet { if let data = try? JSONEncoder().encode(fanCurve) { UserDefaults.standard.set(data, forKey: "fanCurve") } }
@@ -136,7 +148,11 @@ final class Monitor: ObservableObject {
     private var lidClosed = false
     private let lid = LidWatcher()
     /// While this is true the fans are on Auto and the app does not change them.
-    private var fansPaused: Bool { asleep || lidClosed }
+    private var fansPaused: Bool { asleep || lidClosed || (fansAutoWhen == .screenLocked && screenLocked) }
+    /// True while the screen is locked or another user is logged in.
+    private var screenLocked = false
+    /// For `--test-lock`: the lock state that `isScreenLocked` gives, in place of the real one.
+    private var simulatedLocked: Bool?
     /// For testing alerts: `ThermalGuard --simulate-cpu 99`.
     let simulatedCPU: Double? = {
         let a = CommandLine.arguments
@@ -213,6 +229,7 @@ final class Monitor: ObservableObject {
         settings = s
         evaluator = AlertEvaluator(settings: s)
         maxFansAt = UserDefaults.standard.string(forKey: "maxFansAt").flatMap(MaxFansAt.init) ?? .critical
+        fansAutoWhen = UserDefaults.standard.string(forKey: "fansAutoWhen").flatMap(FansAutoWhen.init) ?? .screenLocked
         showInDock = UserDefaults.standard.object(forKey: "showInDock") as? Bool ?? false
         keepMusicClosed = UserDefaults.standard.bool(forKey: "keepMusicClosed")
         playSpotifyInstead = UserDefaults.standard.bool(forKey: "playSpotifyInstead")
@@ -280,6 +297,13 @@ final class Monitor: ObservableObject {
         workspace.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.didWake() }
         }
+        let center = DistributedNotificationCenter.default()
+        for (name, locked) in [("com.apple.screenIsLocked", true), ("com.apple.screenIsUnlocked", false)] {
+            center.addObserver(forName: Notification.Name(name), object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.screenLockChanged(locked: locked) }
+            }
+        }
+        screenLocked = isScreenLocked
         tick()
         let t = Timer(timeInterval: Self.interval, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.tick() }
@@ -396,10 +420,12 @@ final class Monitor: ObservableObject {
         // During sleep the Mac wakes for short times with the lid closed, and this timer fires then.
         if fansPaused {
             // macOS does not always tell that the sleep ended: when the lid opens before the sleep has started,
-            // no wake notification comes. So the app also looks at the lid and the display.
+            // no wake notification comes. So the app also looks at the lid, the display and the lock.
             guard !lid.isClosed, CGDisplayIsAsleep(CGMainDisplayID()) == 0 else { return }
             asleep = false
             lidClosed = false
+            screenLocked = isScreenLocked
+            if fansPaused { return }
             resumeFans("lid open and display on")
         }
         if fanMode == .curve, !forcedMax { followCurve() }
@@ -580,7 +606,7 @@ final class Monitor: ObservableObject {
         if logReadings { print("\(reason): fans to Auto"); fflush(stdout) }
     }
 
-    /// Sets the saved fan mode again when the lid is open and the Mac is fully awake. An alert sets the fans to max
+    /// Sets the saved fan mode again when the lid is open, the Mac is fully awake and the screen is not locked. An alert sets the fans to max
     /// again on the next reading.
     private func resumeFans(_ reason: String) {
         guard !fansPaused else { return }
@@ -599,7 +625,29 @@ final class Monitor: ObservableObject {
         asleep = false
         // A lid message can be lost during sleep.
         lidClosed = lid.isClosed
+        screenLocked = isScreenLocked
         resumeFans("wake")
+    }
+
+    /// True while the screen is locked or another user is logged in.
+    private var isScreenLocked: Bool {
+        if let simulatedLocked { return simulatedLocked }
+        guard let session = CGSessionCopyCurrentDictionary() as? [String: Any] else { return false }
+        let onConsole = session[kCGSessionOnConsoleKey as String] as? Bool ?? true
+        return session["CGSSessionScreenIsLocked"] as? Bool ?? false || !onConsole
+    }
+
+    /// For `--test-lock`: acts as if the screen is locked or unlocked.
+    func simulateLock(_ locked: Bool) {
+        simulatedLocked = locked
+        screenLockChanged(locked: locked)
+    }
+
+    func screenLockChanged(locked: Bool) {
+        if logReadings { print("lock message: \(locked ? "locked" : "unlocked")"); fflush(stdout) }
+        screenLocked = locked
+        guard fansAutoWhen == .screenLocked else { return }
+        if locked { pauseFans("screen locked") } else { resumeFans("screen unlocked") }
     }
 
     /// For `--test-sleep` and `--test-lid`: acts as if the lid is closed or open.

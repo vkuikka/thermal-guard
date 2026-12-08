@@ -109,6 +109,8 @@ The curve has 4 points. Between two points the speed is a straight line. 0% is t
 
 When the lid closes and before the Mac sleeps, the app also sets the fans to Auto. macOS turns the display off at once when the lid closes, but sleep starts later, on an i5-1038NG7 about 15 s later. So the app listens for the lid message of `IOPMrootDomain` and for the sleep notification. During sleep a Mac wakes for short times with the lid closed, and the SMC would keep a manual speed then. The app does not change the fans until the lid is open and the Mac is fully awake. Then it sets the saved mode again. When the lid opens before the sleep has started, macOS may send no wake notification. So while the fans are on Auto for this reason, the app also reads the lid and the display on each reading, and sets the saved mode again when the lid is open and the display is on. With an external display in use, a closed lid does not put the Mac to sleep, and the fans keep their mode.
 
+"Auto when" in Settings has two options. With "Lid closed", only the lid and the sleep set the fans to Auto. With "Screen locked", the default, a locked screen and a switch to another user do this too. The app gets `com.apple.screenIsLocked` and `com.apple.screenIsUnlocked`, and it reads `CGSSessionScreenIsLocked` after a wake. So after the lid opens, the fans stay on Auto until the user has logged in. A "Fans to max at" alert does not change the fans during this time.
+
 ## Fan helper
 
 macOS does not let normal apps change the fan speed. "Allow fan control" in Settings asks for the admin password once and installs a helper with admin rights. The helper can set the fans to Auto, set them to Max, set a speed for one fan, and check that it works. It can do nothing else.
@@ -234,6 +236,7 @@ Measure the tab switch times. For each switch it prints the time until the scree
 | `--test-sleep` | Acts as if the Mac goes to sleep 6 s after launch and wakes 14 s after launch. With `--log`, the app prints both. |
 | `--test-lost-wake` | Acts as if the Mac starts to sleep 6 s after launch and the lid opens 14 s after launch, with no wake notification. |
 | `--test-lid-sleep` | Acts as a real lid close: the sleep notification comes while the app handles the lid message. The lid opens 14 s after launch, with no wake notification. |
+| `--test-lock` | Acts as if the screen locks 6 s after launch and unlocks 14 s after launch. |
 | `--test-lid` | Acts as if the lid closes 6 s after launch and opens 14 s after launch. With `--log`, the app prints both. |
 | `--all-sensors` | Opens the All Sensors window at launch. |
 | `--forget-neural-keys` | Deletes the saved Neural Engine keys and ignores the keys known from the chip name, so the Sensors tab shows the "Find sensor" button as on a chip that no table covers. |
