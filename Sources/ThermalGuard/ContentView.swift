@@ -513,7 +513,9 @@ struct ContentView: View {
                 GroupBox { batteryRows(battery).padding(4) } label: {
                     HStack(spacing: 6) {
                         Label("Battery", systemImage: "battery.75percent")
-                        InfoButton(text: batteryInfo(battery))
+                        InfoButton(text: batteryInfo(battery) + (monitor.smcChargeLimit == nil ? "" : "\n\n" + chargeLimitInfo),
+                                   button: monitor.smcChargeLimit == nil || (fans.helperInstalled && !fans.helperOutdated) ? nil
+                                       : (fans.helperInstalled ? "Update helper" : "Allow charge limit", { fans.install() }))
                     }
                 }
                 if monitor.charger != nil, !chargerInPorts {
@@ -525,7 +527,7 @@ struct ContentView: View {
                     }
                 }
             }
-            if hasPortsBox {
+            if hasPortsBox, !portsAllEmpty {
                 GroupBox { portRows.padding(4) } label: {
                     HStack(spacing: 6) {
                         Label("USB-C ports", systemImage: "cable.connector")
@@ -611,9 +613,14 @@ struct ContentView: View {
 
     private func batteryRows(_ b: BatteryReading) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            batteryRow("battery.75percent", "Energy left", "\(Int(b.wattHours.rounded())) Wh, \(b.percent)%")
-            if !b.onBattery { chargeStateRow(b) }
-            if monitor.smcChargeLimit != nil { chargeLimitRow }
+            let state = b.onBattery ? (text: "", info: nil) : chargeState(b)
+            let ready = fans.helperInstalled && !fans.helperOutdated
+            BatteryBar(percent: b.percent, wattHours: b.wattHours, state: state.text, stateInfo: state.info,
+                       limit: monitor.chargeLimit ?? monitor.smcChargeLimit, canSetLimit: ready,
+                       setLimit: { monitor.chargeLimit = $0 })
+            if let e = monitor.chargeLimitError {
+                Text(e).font(.callout).foregroundStyle(.red).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+            }
             if let w = monitor.averageUseWatts, let h = b.hours(at: w) {
                 batteryRow("gauge.with.dots.needle.33percent", "At the current use, \(formatWatts(w))", formatHours(h))
             }
@@ -639,6 +646,12 @@ struct ContentView: View {
 
     /// The USB-C ports box. The app reads the port chips only on Intel Macs. Apple silicon has other chips.
     private var hasPortsBox: Bool { !SMCReader.isAppleSilicon && !Demo.isOn }
+
+    /// True when the app read the ports and nothing is connected. The USB-C ports box is then not shown.
+    private var portsAllEmpty: Bool {
+        guard fans.helperInstalled, !fans.helperOutdated, monitor.portError == nil, let ports = monitor.usbPorts else { return false }
+        return !ports.contains(where: \.connected)
+    }
 
     /// True when the USB-C ports box shows the charger in use, with its name and power. The Charger box is then
     /// not shown.
@@ -679,60 +692,33 @@ struct ContentView: View {
         }
     }
 
-    /// Where the battery's power goes while the charger is connected, and why it does not charge.
-    @ViewBuilder private func chargeStateRow(_ b: BatteryReading) -> some View {
+    /// Where the battery's power goes while the charger is connected, and why it does not charge, with an
+    /// explanation for the info button.
+    private func chargeState(_ b: BatteryReading) -> (text: String, info: String?) {
         let total = monitor.power.first(where: { $0.part == PowerMeter.total })?.watts
         switch total.flatMap({ monitor.charger?.batteryFlow(total: $0, charging: b.charging) }) {
-        case .charging(let w):
-            batteryRow("battery.100percent.bolt", "Charging", formatWatts(w))
+        case .charging(let w): return ("Charging, \(formatWatts(w))", nil)
         case .giving(let w):
-            batteryRow("battery.25percent", "From the battery", formatWatts(w))
+            return ("Battery gives \(formatWatts(w))", "The Mac uses more than the charger gives, so the battery gives the rest.")
         case .idle, nil:
-            if b.charging {
-                batteryRow("battery.100percent.bolt", "Charging", "")
-            } else if b.percent >= 100 {
-                batteryRow("battery.100percent", "Not charging", "Full")
-            } else if let hold = monitor.chargeHold, b.percent >= hold.limitPercent - 1 {
-                batteryRow("battery.75percent", "Not charging", "Held at \(hold.limitPercent)%",
-                           info: hold.reasonText + " in macOS holds the battery at \(hold.limitPercent)%. It is a setting in System Settings, Battery.")
-            } else if let limit = monitor.smcChargeLimit, limit < 100, b.percent >= limit - 1 {
-                batteryRow("battery.75percent", "Not charging", "Held at \(limit)%",
-                           info: "The charge limit below holds the battery at \(limit)%.")
-            } else {
-                batteryRow("battery.75percent", "Not charging", "")
+            if b.charging { return ("Charging", nil) }
+            if b.percent >= 100 { return ("Full", nil) }
+            if let hold = monitor.chargeHold, b.percent >= hold.limitPercent - 1 {
+                return ("Held at \(hold.limitPercent)%",
+                        hold.reasonText + " in macOS holds the battery at \(hold.limitPercent)%. It is a setting in System Settings, Battery.")
             }
-        }
-    }
-
-    /// The charge limit of the SMC, with a menu to change it.
-    @ViewBuilder private var chargeLimitRow: some View {
-        let ready = fans.helperInstalled && !fans.helperOutdated
-        let current = monitor.chargeLimit ?? monitor.smcChargeLimit ?? 100
-        let choices = Array(Set([100, 95, 90, 85, 80, 75, 70, 60, 50, current])).sorted(by: >)
-        HStack(spacing: 8) {
-            Image(systemName: "battery.75percent").foregroundStyle(.secondary).frame(width: 20)
-            Text("Charge limit").lineLimit(1)
-            InfoButton(text: chargeLimitInfo)
-            Spacer(minLength: 8)
-            if ready {
-                Picker("Charge limit", selection: Binding(get: { current }, set: { monitor.chargeLimit = $0 })) {
-                    ForEach(choices, id: \.self) { Text($0 == 100 ? "None" : "\($0)%").tag($0) }
-                }
-                .labelsHidden().pickerStyle(.menu).fixedSize()
-            } else {
-                Button(fans.helperInstalled ? "Update helper" : "Allow") { fans.install() }.controlSize(.small)
+            if let limit = monitor.smcChargeLimit, limit < 100, b.percent >= limit - 1 {
+                return ("Held at \(limit)%", "The charge limit holds the battery at \(limit)%.")
             }
-        }
-        if let e = monitor.chargeLimitError {
-            Text(e).font(.callout).foregroundStyle(.red).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+            return ("Not charging", nil)
         }
     }
 
     private var chargeLimitInfo: String {
-        var text = "The battery stops charging at this level. The Mac then uses the charger only."
+        var text = "Charge limit: drag on the bar to set where the battery stops charging, from 50% to 100% (no limit). The line on the bar and its percent show the limit. The Mac then uses the charger only."
         text += " Optimized battery charging in macOS can still stop charging at a lower level. To use only this limit, turn it off in System Settings, Battery."
         text += " The limit is in the SMC, so it stays when the app quits. The app sets it again when the SMC loses it, for example after a restart."
-        if !(fans.helperInstalled && !fans.helperOutdated) { text += " Setting it needs the same helper as fan control." }
+        if !(fans.helperInstalled && !fans.helperOutdated) { text += " Setting it needs the same helper as fan control. macOS asks for your password once." }
         return text
     }
 
@@ -750,11 +736,7 @@ struct ContentView: View {
                     .font(.callout).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             } else if let ports = monitor.usbPorts {
-                let connected = ports.filter(\.connected)
-                if connected.isEmpty {
-                    batteryRow("cable.connector", "Nothing connected", "")
-                }
-                ForEach(connected, id: \.number) { p in portRow(p) }
+                ForEach(ports.filter(\.connected), id: \.number) { p in portRow(p) }
             } else if monitor.portError == nil {
                 batteryRow("cable.connector", "Reading the ports", "")
             }

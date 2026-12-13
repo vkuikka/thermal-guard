@@ -140,4 +140,9 @@ public enum ChargeLimit {
     }
 
     public static func clamp(_ percent: Int) -> Int { min(100, max(lowest, percent)) }
+
+    /// The limit at a point of the battery bar, as a fraction of its width: whole percents from 50% to 100%.
+    public static func atFraction(_ fraction: Double) -> Int {
+        clamp(Int((fraction * 100).rounded()))
+    }
 }

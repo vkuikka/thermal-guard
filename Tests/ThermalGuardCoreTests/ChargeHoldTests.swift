@@ -28,4 +28,13 @@ final class ChargeHoldTests: XCTestCase {
         XCTAssertEqual(ChargerMeter.reading(d, inWatts: nil)?.name, "96W USB-C Power Adapter")
         XCTAssertNil(ChargerMeter.reading(["Watts": 20], inWatts: nil)?.name)
     }
+
+    func testChargeLimitSteps() {
+        XCTAssertEqual(ChargeLimit.atFraction(0.9), 90)
+        XCTAssertEqual(ChargeLimit.atFraction(0.67), 67)
+        XCTAssertEqual(ChargeLimit.atFraction(0.874), 87)
+        XCTAssertEqual(ChargeLimit.atFraction(0.2), 50)
+        XCTAssertEqual(ChargeLimit.atFraction(1.3), 100)
+        XCTAssertEqual(ChargeLimit.clamp(20), 50)
+    }
 }

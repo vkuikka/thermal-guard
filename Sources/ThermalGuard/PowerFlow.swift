@@ -2,7 +2,7 @@ import SwiftUI
 
 /// A laptop and three chevrons that show which way the power goes on a port: toward the laptop when the Mac takes
 /// power, away from it when the Mac gives power. While power moves, the chevrons light up one after the other in that
-/// direction. The view redraws about 3 times a second, and only while it is on screen and power moves.
+/// direction. The view redraws 2 times a second, and only while it is on screen and power moves.
 struct PowerFlow: View {
     let intoMac: Bool
     /// False when no power moves. The chevrons are then still and dim.
@@ -10,7 +10,7 @@ struct PowerFlow: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     static let width: CGFloat = 40
-    private static let step: TimeInterval = 0.3
+    private static let step: TimeInterval = 0.5
 
     var body: some View {
         HStack(spacing: 1) {
