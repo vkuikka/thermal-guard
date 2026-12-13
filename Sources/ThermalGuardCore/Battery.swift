@@ -126,3 +126,18 @@ public struct ChargeHold: Equatable, Sendable {
         return Int(text[r.upperBound...].prefix { $0.isNumber })
     }
 }
+
+/// The charge limit of the SMC on Intel Macs: the battery stops charging at this percent (key "BCLM", 100 means no
+/// limit). Writing it needs root, so the app sets it through the helper. Apple silicon has no such key.
+public enum ChargeLimit {
+    public static let key = "BCLM"
+    public static let lowest = 50
+
+    /// The limit now, or nil on a Mac without the key.
+    public static func read() -> Int? {
+        guard !SMCReader.isAppleSilicon, let v = SMCReader.double(key), v > 0 else { return nil }
+        return Int(v)
+    }
+
+    public static func clamp(_ percent: Int) -> Int { min(100, max(lowest, percent)) }
+}

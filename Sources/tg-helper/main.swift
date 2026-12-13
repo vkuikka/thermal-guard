@@ -10,6 +10,8 @@
 //   tg-helper ports            prints the state of each USB-C port, one line per port
 //   tg-helper power <port> give|take
 //                              asks the port to change the power direction: the Mac gives or takes power
+//   tg-helper charge-limit <percent>
+//                              the battery stops charging at this percent, 50 to 100 (Intel only)
 import Foundation
 import ThermalGuardCore
 
@@ -49,6 +51,12 @@ case "power":
         fail("usage: tg-helper power <port> give|take")
     }
     if case .refused(let reason) = UsbPorts.swap(port: port, macGivesPower: args[2] == "give") { fail(reason) }
+case "charge-limit":
+    guard args.count == 2, let percent = Int(args[1]) else { fail("usage: tg-helper charge-limit <percent>") }
+    guard ChargeLimit.read() != nil else { fail("this Mac has no charge limit key") }
+    guard SMCReader.write(Double(ChargeLimit.clamp(percent)), toKey: ChargeLimit.key) else {
+        fail("cannot set \(ChargeLimit.key) (are you root?)")
+    }
 default:
-    fail("usage: tg-helper check | auto | max | set <fan> <rpm> | ports | power <port> give|take")
+    fail("usage: tg-helper check | auto | max | set <fan> <rpm> | ports | power <port> give|take | charge-limit <percent>")
 }

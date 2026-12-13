@@ -512,19 +512,20 @@ struct ContentView: View {
             if let battery = monitor.battery {
                 GroupBox { batteryRows(battery).padding(4) } label: {
                     HStack(spacing: 6) {
-                        Label("Battery time", systemImage: "battery.75percent")
+                        Label("Battery", systemImage: "battery.75percent")
                         InfoButton(text: batteryInfo(battery))
                     }
                 }
-                GroupBox { chargerRows.padding(4) } label: {
-                    HStack(spacing: 6) {
-                        Label("Charger", systemImage: "powerplug")
-                        InfoButton(text: chargerInfo)
+                if monitor.charger != nil, !chargerInPorts {
+                    GroupBox { chargerRows.padding(4) } label: {
+                        HStack(spacing: 6) {
+                            Label("Charger", systemImage: "powerplug")
+                            InfoButton(text: chargerInfo)
+                        }
                     }
                 }
             }
-            // The app reads the port chips only on Intel Macs. Apple silicon has other chips.
-            if !SMCReader.isAppleSilicon, !Demo.isOn {
+            if hasPortsBox {
                 GroupBox { portRows.padding(4) } label: {
                     HStack(spacing: 6) {
                         Label("USB-C ports", systemImage: "cable.connector")
@@ -611,6 +612,8 @@ struct ContentView: View {
     private func batteryRows(_ b: BatteryReading) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             batteryRow("battery.75percent", "Energy left", "\(Int(b.wattHours.rounded())) Wh, \(b.percent)%")
+            if !b.onBattery { chargeStateRow(b) }
+            if monitor.smcChargeLimit != nil { chargeLimitRow }
             if let w = monitor.averageUseWatts, let h = b.hours(at: w) {
                 batteryRow("gauge.with.dots.needle.33percent", "At the current use, \(formatWatts(w))", formatHours(h))
             }
@@ -624,55 +627,113 @@ struct ContentView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private func batteryRow(_ symbol: String, _ label: String, _ value: String) -> some View {
+    private func batteryRow(_ symbol: String, _ label: String, _ value: String, info: String? = nil) -> some View {
         HStack(spacing: 8) {
             Image(systemName: symbol).foregroundStyle(.secondary).frame(width: 20)
             Text(label).lineLimit(1)
+            if let info { InfoButton(text: info) }
             Spacer(minLength: 8)
             Text(value).monospacedDigit()
         }
     }
 
-    /// The power that the charger offers and gives, where the power goes, and the disconnects in the last hour.
+    /// The USB-C ports box. The app reads the port chips only on Intel Macs. Apple silicon has other chips.
+    private var hasPortsBox: Bool { !SMCReader.isAppleSilicon && !Demo.isOn }
+
+    /// True when the USB-C ports box shows the charger in use, with its name and power. The Charger box is then
+    /// not shown.
+    private var chargerInPorts: Bool {
+        hasPortsBox && fans.helperInstalled && !fans.helperOutdated && (monitor.usbPorts ?? []).contains(where: isChargingPort)
+    }
+
+    /// The charger's name, the power that it offers and the power that comes in. Shown when the USB-C ports box
+    /// cannot show the charger, for example on Apple silicon.
     private var chargerRows: some View {
         VStack(alignment: .leading, spacing: 8) {
             if let c = monitor.charger {
-                let details = [c.volts.map { String(format: "%.0f V", $0) }, c.amps.map { String(format: "%.2f A", $0) }]
-                    .compactMap { $0 }.joined(separator: " ")
                 if let name = c.name { batteryRow("powerplug", name, "") }
                 batteryRow(c.name == nil ? "powerplug" : "gauge.with.dots.needle.100percent",
-                           details.isEmpty ? "Maximum" : "Maximum, \(details)", "\(c.ratedWatts) W")
+                           chargerMaximum(c), "\(c.ratedWatts) W")
                 if let w = c.inWatts {
                     batteryRow("arrow.down.to.line", "Power in", formatWatts(w))
                 }
-                if let total = monitor.power.first(where: { $0.part == PowerMeter.total })?.watts {
-                    switch c.batteryFlow(total: total, charging: monitor.battery?.charging ?? false) {
-                    case .charging(let w): batteryRow("battery.100percent.bolt", "To the battery", formatWatts(w))
-                    case .giving(let w): batteryRow("battery.25percent", "From the battery", formatWatts(w))
-                    case .idle: notChargingRow
-                    }
-                }
-            } else {
-                batteryRow("powerplug", "Not connected", "")
+                chargerDropWarning
             }
-            let drops = monitor.chargerDisconnects
-            batteryRow("bolt.slash", "Disconnects in the last hour",
-                       drops.last.map { "\(drops.count), last at \($0.formatted(date: .omitted, time: .standard))" } ?? "None")
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    /// Why the battery does not charge, when the app can tell.
-    @ViewBuilder private var notChargingRow: some View {
-        if let b = monitor.battery, b.percent >= 100 {
-            batteryRow("battery.100percent", "Battery", "Full")
-        } else if let hold = monitor.chargeHold, let b = monitor.battery, b.percent >= hold.limitPercent - 1 {
-            batteryRow("battery.75percent", "Battery", "Held at \(hold.limitPercent)%")
-            Text("By " + hold.reasonText.lowercased() + " in macOS.")
-                .font(.callout).foregroundStyle(.secondary).padding(.leading, 28)
-        } else {
-            batteryRow("battery.100percent", "Battery", "Not charging")
+    private func chargerMaximum(_ c: ChargerReading) -> String {
+        let details = [c.volts.map { String(format: "%.0f V", $0) }, c.amps.map { String(format: "%.2f A", $0) }]
+            .compactMap { $0 }.joined(separator: " ")
+        return details.isEmpty ? "Maximum" : "Maximum, \(details)"
+    }
+
+    /// A warning when the charger stopped giving power 3 or more times in the last hour, for example because of a
+    /// bad cable or a power bank that turns itself off.
+    @ViewBuilder private var chargerDropWarning: some View {
+        let drops = monitor.chargerDisconnects
+        if drops.count >= 3, let last = drops.last {
+            Text("Stopped giving power \(drops.count) times in the last hour, last at \(last.formatted(date: .omitted, time: .shortened)).")
+                .font(.callout).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
         }
+    }
+
+    /// Where the battery's power goes while the charger is connected, and why it does not charge.
+    @ViewBuilder private func chargeStateRow(_ b: BatteryReading) -> some View {
+        let total = monitor.power.first(where: { $0.part == PowerMeter.total })?.watts
+        switch total.flatMap({ monitor.charger?.batteryFlow(total: $0, charging: b.charging) }) {
+        case .charging(let w):
+            batteryRow("battery.100percent.bolt", "Charging", formatWatts(w))
+        case .giving(let w):
+            batteryRow("battery.25percent", "From the battery", formatWatts(w))
+        case .idle, nil:
+            if b.charging {
+                batteryRow("battery.100percent.bolt", "Charging", "")
+            } else if b.percent >= 100 {
+                batteryRow("battery.100percent", "Not charging", "Full")
+            } else if let hold = monitor.chargeHold, b.percent >= hold.limitPercent - 1 {
+                batteryRow("battery.75percent", "Not charging", "Held at \(hold.limitPercent)%",
+                           info: hold.reasonText + " in macOS holds the battery at \(hold.limitPercent)%. It is a setting in System Settings, Battery.")
+            } else if let limit = monitor.smcChargeLimit, limit < 100, b.percent >= limit - 1 {
+                batteryRow("battery.75percent", "Not charging", "Held at \(limit)%",
+                           info: "The charge limit below holds the battery at \(limit)%.")
+            } else {
+                batteryRow("battery.75percent", "Not charging", "")
+            }
+        }
+    }
+
+    /// The charge limit of the SMC, with a menu to change it.
+    @ViewBuilder private var chargeLimitRow: some View {
+        let ready = fans.helperInstalled && !fans.helperOutdated
+        let current = monitor.chargeLimit ?? monitor.smcChargeLimit ?? 100
+        let choices = Array(Set([100, 95, 90, 85, 80, 75, 70, 60, 50, current])).sorted(by: >)
+        HStack(spacing: 8) {
+            Image(systemName: "battery.75percent").foregroundStyle(.secondary).frame(width: 20)
+            Text("Charge limit").lineLimit(1)
+            InfoButton(text: chargeLimitInfo)
+            Spacer(minLength: 8)
+            if ready {
+                Picker("Charge limit", selection: Binding(get: { current }, set: { monitor.chargeLimit = $0 })) {
+                    ForEach(choices, id: \.self) { Text($0 == 100 ? "None" : "\($0)%").tag($0) }
+                }
+                .labelsHidden().pickerStyle(.menu).fixedSize()
+            } else {
+                Button(fans.helperInstalled ? "Update helper" : "Allow") { fans.install() }.controlSize(.small)
+            }
+        }
+        if let e = monitor.chargeLimitError {
+            Text(e).font(.callout).foregroundStyle(.red).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private var chargeLimitInfo: String {
+        var text = "The battery stops charging at this level. The Mac then uses the charger only."
+        text += " Optimized battery charging in macOS can still stop charging at a lower level. To use only this limit, turn it off in System Settings, Battery."
+        text += " The limit is in the SMC, so it stays when the app quits. The app sets it again when the SMC loses it, for example after a restart."
+        if !(fans.helperInstalled && !fans.helperOutdated) { text += " Setting it needs the same helper as fan control." }
+        return text
     }
 
     /// The connected USB-C ports, which way the power goes, and a button to change it.
@@ -705,48 +766,52 @@ struct ContentView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    /// One port: which way the power goes, how much, and whether it can change. The power options of the device are
-    /// in the info button.
+    /// One port: what is connected, which way the power goes and how much. The details of the device are in the info
+    /// button.
     private func portRow(_ p: UsbPort) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
+        let list = devices(on: p)
+        let isHub = list.count > 1 || list.contains(where: \.behindHub)
+        let charging = isChargingPort(p)
+        let moving = p.powerConnected && (p.macGivesPower || (charging && (monitor.charger?.inWatts ?? 0) >= 0.5))
+        return VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 8) {
-                Image(systemName: p.powerConnected ? (p.macGivesPower ? "arrow.up.right" : "arrow.down.left") : "minus")
-                    .foregroundStyle(.secondary).frame(width: 20)
-                Text("Port \(usbCNumber(p)): " + (!p.powerConnected ? "no power" : p.macGivesPower ? "Mac gives power"
-                                             : isUnusedCharger(p) ? "charger not in use" : "Mac takes power"))
-                    .lineLimit(1)
-                if let details = portDetails(p) { InfoButton(text: details) }
+                PowerFlow(intoMac: p.powerConnected && !p.macGivesPower, moving: moving)
+                Text(portTitle(p, devices: list, isHub: isHub)).lineLimit(1)
                 Spacer(minLength: 8)
                 if let watts = portWatts(p) { Text(watts).monospacedDigit() }
             }
             Group {
-                if monitor.swappingPort == p.number {
-                    ProgressView().controlSize(.small)
-                } else if p.hasContract, p.canSwap == true {
-                    Button(p.macGivesPower ? "Charge this Mac" : "Charge the device") {
-                        monitor.setPower(port: p.number, macGivesPower: !p.macGivesPower)
+                HStack(spacing: 6) {
+                    Text("Port \(usbCNumber(p))" + (isUnusedCharger(p) ? ", not in use" : !p.powerConnected ? ", no power" : ""))
+                        .font(.callout).foregroundStyle(.secondary)
+                    if let details = portDetails(p) { InfoButton(text: details) }
+                    if monitor.swappingPort == p.number {
+                        ProgressView().controlSize(.small)
+                    } else if p.hasContract, p.canSwap == true {
+                        Button(p.macGivesPower ? "Charge this Mac" : "Charge the device") {
+                            monitor.setPower(port: p.number, macGivesPower: !p.macGivesPower)
+                        }
+                        .controlSize(.small)
+                        .disabled(monitor.swappingPort != nil)
                     }
-                    .controlSize(.small)
-                    .disabled(monitor.swappingPort != nil)
-                } else if p.canSwap == false {
-                    Text("The direction cannot change.").font(.callout).foregroundStyle(.secondary)
                 }
-                if isUnusedCharger(p) {
-                    Text("The Mac takes power from one charger at a time, the one with the most power.")
-                        .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                }
+                if charging { chargerDropWarning }
                 if let e = monitor.swapErrors[p.number] {
                     Text(e).font(.callout).foregroundStyle(.red).textSelection(.enabled)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                let list = devices(on: p)
-                if list.contains(where: \.behindHub) {
-                    Text("Hub with \(list.count) \(list.count == 1 ? "device" : "devices"):").font(.callout).foregroundStyle(.secondary)
-                }
-                ForEach(list) { d in deviceRow(d, showPower: d.behindHub) }
+                if isHub { ForEach(list) { d in deviceRow(d) } }
             }
-            .padding(.leading, 28)
+            .padding(.leading, PowerFlow.width + 8)
         }
+    }
+
+    /// The name of what is on a port: the charger's own name, the USB device's name, or "Hub".
+    private func portTitle(_ p: UsbPort, devices list: [UsbDevice], isHub: Bool) -> String {
+        if isChargingPort(p) { return monitor.charger?.name ?? "Charger" }
+        if p.powerConnected && !p.macGivesPower { return "Charger" }
+        if isHub { return "Hub" }
+        return list.first?.name ?? "Device"
     }
 
     /// The USB devices that are not listed under a port in the USB-C ports box: on a Mac without the box, or when
@@ -809,26 +874,32 @@ struct ContentView: View {
     /// The power options of the device on a port, for its info button.
     private func portDetails(_ p: UsbPort) -> String? {
         var lines: [String] = []
+        if p.powerConnected { lines.append(p.macGivesPower ? "The Mac gives power." : "The Mac takes power.") }
+        if isChargingPort(p), let c = monitor.charger {
+            lines.append(chargerMaximum(c) + ", \(c.ratedWatts) W. The power on the right is what comes in now.")
+        }
+        if isUnusedCharger(p) { lines.append("Not in use: the Mac takes power from one charger at a time, the one with the most power.") }
         if !p.offers.isEmpty { lines.append("The device offers: " + p.offers.map(\.text).joined(separator: ", ") + ".") }
         if !p.takes.isEmpty { lines.append("The device takes: " + p.takes.map(\.text).joined(separator: ", ") + ".") }
-        if p.canSwap == false { lines.append("The device says that it cannot change the direction, so it must refuse every change.") }
+        if p.canSwap == false { lines.append("The direction cannot change: the device says that it cannot change it.") }
         return lines.isEmpty ? nil : lines.joined(separator: "\n")
     }
 
     private var portInfo: String {
-        var text = "Which way the power goes on each USB-C port with a device, from the chip of the port."
+        var text = "Which way the power goes on each USB-C port with a device, from the chip of the port. The arrows point toward the Mac when it takes power and away from it when it gives power. They move while power moves."
         text += " The Mac and the device agree on the direction when the cable connects. The button asks the device to change it. The device can refuse. Unplugging the cable starts a new agreement."
         text += " The button is only shown for a device that said that it can change the direction. A device that takes power from the Mac says it in the options that it takes. Until it sent them, it has no button."
         text += " The port numbers are the ones that macOS uses, as in System Information."
         text += " Under a port are the USB devices on it, also behind a hub. For a device, the power is what macOS set aside for it at 5 V. The device can take less. For a hub, the Mac cannot tell what each device really takes: the port row shows the most that the hub may take."
         text += " While the Mac gives power, its battery drains faster."
+        text += " When the charger stops giving power 3 or more times in an hour, also for a few seconds, a warning shows under it."
         return text
     }
 
     private var chargerInfo: String {
         var text = "Maximum is the most power that the charger gives at the voltage that it uses now, from macOS. A charger can have more voltages, see USB-C ports. Power in is what the Mac takes from it, on average over the same time as the power above."
         text += " When the Mac uses more than the power in, the battery gives the rest, also while the charger is connected."
-        text += " Disconnects counts each time the charger stopped giving power in the last hour, also for a few seconds. A drop can come from the cable, or from a power bank that turns off or changes its power."
+        text += " When the charger stops giving power 3 or more times in an hour, also for a few seconds, a warning shows under it. A drop can come from the cable, or from a power bank that turns off or changes its power."
         return text
     }
 

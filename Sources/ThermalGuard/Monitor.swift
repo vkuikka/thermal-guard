@@ -214,6 +214,19 @@ final class Monitor: ObservableObject {
     @Published private(set) var swapErrors: [Int: String] = [:]
     /// True while a power swap runs.
     @Published private(set) var swappingPort: Int?
+    /// The charge limit that the user chose, in percent. Nil until the user chooses one: the app then does not change
+    /// the limit, which another app may have set.
+    @Published var chargeLimit: Int? {
+        didSet {
+            UserDefaults.standard.set(chargeLimit, forKey: "chargeLimit")
+            lastLimitWrite = nil
+            applyChargeLimit()
+        }
+    }
+    /// The charge limit in the SMC. Nil on a Mac without the key.
+    @Published private(set) var smcChargeLimit: Int?
+    @Published private(set) var chargeLimitError: String?
+    private var lastLimitWrite: Date?
     /// The times when a charger disconnected in the last hour.
     @Published private(set) var chargerDisconnects: [Date] = []
     static let disconnectWindow: TimeInterval = 3600
@@ -299,6 +312,7 @@ final class Monitor: ObservableObject {
         snapshot = Demo.isOn ? Demo.snapshot(now: Date(), curve: Demo.curve) : SMCReader.snapshot()
         // The app sets the fans to Auto on quit. On launch it sets the saved mode again in `start()`.
         fanMode = UserDefaults.standard.string(forKey: "fanMode").flatMap(FanMode.init) ?? .auto
+        chargeLimit = UserDefaults.standard.object(forKey: "chargeLimit") as? Int
         let savedRPM = UserDefaults.standard.dictionary(forKey: "fixedRPM") as? [String: Double] ?? [:]
         fixedRPM = Dictionary(uniqueKeysWithValues: savedRPM.compactMap { k, v in Int(k).map { ($0, v) } })
         if let data = UserDefaults.standard.data(forKey: "fanCurve"),
@@ -437,6 +451,9 @@ final class Monitor: ObservableObject {
             charger = snapshot.charger
             let hold = !Demo.isOn && !b.onBattery && !b.charging ? ChargeHold.read() : nil
             if hold != chargeHold { chargeHold = hold }
+            let limit = Demo.isOn ? nil : ChargeLimit.read()
+            if limit != smcChargeLimit { smcChargeLimit = limit }
+            applyChargeLimit()
         }
         if let total = snapshot.power.first(where: { $0.part == PowerMeter.total })?.watts {
             recentUse.append((now, total))
@@ -624,6 +641,25 @@ final class Monitor: ObservableObject {
                     self.swappingPort = nil
                     if let e = r.error { self.swapErrors[port] = e.isEmpty ? "Could not change the direction." : e }
                     self.refreshPorts()
+                }
+            }
+        }
+    }
+
+    /// Writes the chosen charge limit when the SMC has another one, for example after a restart. At most once a
+    /// minute, so a failing write does not ask the helper on every reading.
+    func applyChargeLimit() {
+        guard let want = chargeLimit, let have = smcChargeLimit, want != have, fans.helperInstalled, !fans.helperOutdated
+        else { return }
+        if let last = lastLimitWrite, Date().timeIntervalSince(last) < 60 { return }
+        lastLimitWrite = Date()
+        DispatchQueue.global(qos: .userInitiated).async {
+            let r = FanController.runHelper(["charge-limit", String(want)])
+            let now = ChargeLimit.read()
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    self.smcChargeLimit = now
+                    self.chargeLimitError = r.error.map { $0.isEmpty ? "Could not set the charge limit." : $0 }
                 }
             }
         }
