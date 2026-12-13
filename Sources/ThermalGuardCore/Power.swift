@@ -25,6 +25,8 @@ public enum PowerMeter {
     public static let rest = "Rest of the Mac"
     /// The power that comes in from the charger. Not one of `parts`: it is on the Power tab in its own box.
     public static let charger = "Charger"
+    /// The power that the battery gives. Not one of `parts` either.
+    public static let batteryOut = "Battery"
     /// Display order.
     public static let parts = chipParts + [rest, total]
     /// The parts in the order of the ENERGY_ constants in cpu_speed.h.
@@ -34,13 +36,17 @@ public enum PowerMeter {
     /// "PCPG" are Intel only, and Stats and iStat Menus read them. A 2020 MacBook Pro with an i5-1038NG7 has neither.
     /// There "PC0R" went from 12 to 25 W under CPU load.
     static let smcKeys: [(key: String, part: String)] = [
-        ("PCPC", "CPU"), ("PC0R", "CPU"), ("PCPG", "GPU"), ("PSTR", total), ("PDTR", charger),
+        ("PCPC", "CPU"), ("PC0R", "CPU"), ("PCPG", "GPU"), ("PSTR", total), ("PDTR", charger), ("PPBR", batteryOut),
     ]
 
     private static let lock = NSLock()
     private static var lastRead: TimeInterval = 0
     private static var lastWatts: [String: Double] = [:]
     private static var lastChargerWatts: Double?
+    private static var lastBatteryWatts: Double?
+    /// The power that the battery gives, on average over the same time as the last `read()` (SMC key "PPBR"). About
+    /// 0.6 W while the battery is full or held at 80%, and 0 while it charges is not checked.
+    public static var batteryOutWatts: Double? { lock.withLock { lastBatteryWatts } }
     /// The power from the charger, on average over the same time as the last `read()`. Nil on a Mac without "PDTR".
     /// On an i5-1038NG7 on battery it reads 0.
     public static var chargerWatts: Double? { lock.withLock { lastChargerWatts } }
@@ -86,6 +92,7 @@ public enum PowerMeter {
         let smc: [PowerReading] = lock.withLock {
             defer { smcSums = [:] }
             lastChargerWatts = smcSums[charger].map { $0.watts / Double($0.count) }
+            lastBatteryWatts = smcSums[batteryOut].map { $0.watts / Double($0.count) }
             return smcSums.compactMap { part, s in
                 chip[part] == nil && s.count > 0 ? PowerReading(part: part, watts: s.watts / Double(s.count)) : nil
             }

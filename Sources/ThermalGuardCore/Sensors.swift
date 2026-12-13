@@ -425,7 +425,7 @@ public enum SMCReader {
         let power = measureSpeed ? PowerMeter.read() : []
         return Snapshot(date: now, cpuCelsius: cpu, sensors: sensors, fans: knownFans ?? fans(), pressure: .current(),
                         speed: speed, power: power, battery: measureSpeed ? BatteryMeter.read() : nil,
-                        charger: measureSpeed ? ChargerMeter.read(inWatts: PowerMeter.chargerWatts) : nil,
+                        charger: measureSpeed ? ChargerMeter.read(inWatts: PowerMeter.chargerWatts, batteryOutWatts: PowerMeter.batteryOutWatts) : nil,
                         macOSSpeedLimit: CPUSpeed.macOSLimit())
     }
 }

@@ -643,15 +643,11 @@ struct ContentView: View {
                 if let w = c.inWatts {
                     batteryRow("arrow.down.to.line", "Power in", formatWatts(w))
                 }
-                if let total = monitor.power.first(where: { $0.part == PowerMeter.total })?.watts,
-                   let w = c.batteryWatts(total: total) {
-                    // Below 0.5 W the difference is in the noise of the two readings.
-                    if abs(w) < 0.5 {
-                        batteryRow("battery.100percent", "Battery", "Not charging")
-                    } else if w >= 0 {
-                        batteryRow("battery.100percent.bolt", "To the battery", formatWatts(w))
-                    } else {
-                        batteryRow("battery.25percent", "From the battery", formatWatts(-w))
+                if let total = monitor.power.first(where: { $0.part == PowerMeter.total })?.watts {
+                    switch c.batteryFlow(total: total, charging: monitor.battery?.charging ?? false) {
+                    case .charging(let w): batteryRow("battery.100percent.bolt", "To the battery", formatWatts(w))
+                    case .giving(let w): batteryRow("battery.25percent", "From the battery", formatWatts(w))
+                    case .idle: batteryRow("battery.100percent", "Battery", "Not charging")
                     }
                 }
             } else {
