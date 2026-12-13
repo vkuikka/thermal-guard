@@ -199,6 +199,12 @@ final class Monitor: ObservableObject {
     @Published private(set) var battery: BatteryReading?
     /// The connected charger. Nil when none is connected.
     @Published private(set) var charger: ChargerReading?
+    /// The USB-C ports, from the helper. Nil before the first reading and when the helper cannot read them.
+    @Published private(set) var usbPorts: [UsbPort]?
+    /// The error of the last port reading or power swap.
+    @Published private(set) var portError: String?
+    /// True while a power swap runs.
+    @Published private(set) var swappingPort: Int?
     /// The times when a charger disconnected since the app started.
     @Published private(set) var chargerDisconnects: [Date] = []
     /// The total power of the Mac in the last 2 minutes.
@@ -446,6 +452,7 @@ final class Monitor: ObservableObject {
         if showInDock { DockIcon.update(cpu: cpu, level: level) }
         tickCount += 1
         if tickCount % 2 == 0, visible, tab == .apps { refreshTopApps() }
+        if tickCount % 2 == 0, visible, tab == .power { refreshPorts() }
         if logReadings {
             let watts = snapshot.power.map { "\($0.part.replacingOccurrences(of: " ", with: "_"))=\(String(format: "%.2f", $0.watts))W" }
             let busy = snapshot.speed.map { String(format: " busy=%.2f/%.2f", $0.busySeconds, $0.efficiencyBusySeconds) } ?? ""
@@ -554,6 +561,45 @@ final class Monitor: ObservableObject {
     }
 
     private var isReadingApps = false
+    private var isReadingPorts = false
+
+    /// Reads the USB-C ports with the helper, on a background queue.
+    func refreshPorts() {
+        guard !Demo.isOn, fans.helperInstalled, !fans.helperOutdated, !isReadingPorts, swappingPort == nil else { return }
+        isReadingPorts = true
+        DispatchQueue.global(qos: .userInitiated).async {
+            let r = FanController.runHelper(["ports"])
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    self.isReadingPorts = false
+                    if let e = r.error {
+                        self.usbPorts = nil
+                        self.portError = e.isEmpty ? "Could not read the USB-C ports." : e
+                    } else {
+                        self.usbPorts = UsbPorts.parse(r.output)
+                        self.portError = nil
+                    }
+                }
+            }
+        }
+    }
+
+    /// Asks the port to change the power direction. The Mac gives power to the device, or takes power from it.
+    func setPower(port: Int, macGivesPower: Bool) {
+        guard swappingPort == nil else { return }
+        swappingPort = port
+        portError = nil
+        DispatchQueue.global(qos: .userInitiated).async {
+            let r = FanController.runHelper(["power", String(port), macGivesPower ? "give" : "take"])
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    self.swappingPort = nil
+                    if let e = r.error { self.portError = e.isEmpty ? "Could not change the direction." : e }
+                    self.refreshPorts()
+                }
+            }
+        }
+    }
 
     /// Runs `ps` on a background queue. It takes about 200 ms.
     func refreshTopApps() {
@@ -582,7 +628,8 @@ final class Monitor: ObservableObject {
                 DispatchQueue.main.async { MainActor.assumeIsolated { if self.tab == .sensors { self.snapshot = s } } }
             }
         case .apps: refreshTopApps()
-        case .status, .power, .settings: break
+        case .power: refreshPorts()
+        case .status, .settings: break
         }
     }
 

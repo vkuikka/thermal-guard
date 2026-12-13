@@ -10,6 +10,9 @@ final class FanController: ObservableObject {
     static let sudoersPath = "/etc/sudoers.d/thermal-guard"
 
     @Published private(set) var helperInstalled = false
+    /// True when the installed helper is older than the one in the app. The fans still work with it, the USB-C
+    /// ports do not.
+    @Published private(set) var helperOutdated = false
     @Published var lastError: String?
 
     init() { refreshInstalled() }
@@ -17,6 +20,7 @@ final class FanController: ObservableObject {
     func refreshInstalled() {
         if Demo.isOn { helperInstalled = true; return }
         helperInstalled = FileManager.default.fileExists(atPath: Self.helperPath) && Self.run(["check"]) == nil
+        helperOutdated = isOutdated()
     }
 
     func auto() { runLater(["auto"]) }
@@ -39,21 +43,39 @@ final class FanController: ObservableObject {
 
     /// Returns an error message, or nil on success.
     private nonisolated static func run(_ args: [String]) -> String? {
+        let result = runHelper(args)
+        guard let error = result.error else { return nil }
+        return error.isEmpty ? "Could not change the fan speed" : error
+    }
+
+    /// Runs the helper with sudo. Returns what it printed, and an error message when it failed. The message is empty
+    /// when the helper printed none. Blocks until the helper ends, so call it on a background queue.
+    nonisolated static func runHelper(_ args: [String]) -> (output: String, error: String?) {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/usr/bin/sudo")
         p.arguments = ["-n", Self.helperPath] + args
-        let err = Pipe()
+        let out = Pipe(), err = Pipe()
         p.standardError = err
-        p.standardOutput = FileHandle.nullDevice
+        p.standardOutput = out
         // `waitUntilExit` handles other events of the thread while it waits. `autoNow` calls this on the main thread,
         // and a sleep notification that came during the wait called `autoNow` again, which then waited forever.
         let done = DispatchSemaphore(value: 0)
         p.terminationHandler = { _ in done.signal() }
-        do { try p.run() } catch { return error.localizedDescription }
+        do { try p.run() } catch { return ("", error.localizedDescription) }
+        let output = String(decoding: out.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
         done.wait()
-        if p.terminationStatus == 0 { return nil }
+        if p.terminationStatus == 0 { return (output, nil) }
         let msg = String(decoding: err.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
-        return msg.isEmpty ? "Could not change the fan speed" : msg.trimmingCharacters(in: .whitespacesAndNewlines)
+        return (output, msg.trimmingCharacters(in: .whitespacesAndNewlines))
+    }
+
+    /// True when the installed helper differs from the one in the app, for example after an update of the app that
+    /// added commands to the helper. Installing again replaces it.
+    private func isOutdated() -> Bool {
+        guard helperInstalled, !Demo.isOn,
+              let bundled = Bundle.main.url(forResource: "tg-helper", withExtension: nil),
+              let new = try? Data(contentsOf: bundled) else { return false }
+        return (try? Data(contentsOf: URL(fileURLWithPath: Self.helperPath))) != new
     }
 
     func install() {

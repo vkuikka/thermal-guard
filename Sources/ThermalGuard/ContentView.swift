@@ -523,6 +523,15 @@ struct ContentView: View {
                     }
                 }
             }
+            // The app reads the port chips only on Intel Macs. Apple silicon has other chips.
+            if !SMCReader.isAppleSilicon, !Demo.isOn {
+                GroupBox { portRows.padding(4) } label: {
+                    HStack(spacing: 6) {
+                        Label("USB-C ports", systemImage: "cable.connector")
+                        InfoButton(text: portInfo)
+                    }
+                }
+            }
             if monitor.power.isEmpty && monitor.battery == nil {
                 Text("This Mac gives no power readings.").foregroundStyle(.secondary)
             }
@@ -639,6 +648,62 @@ struct ContentView: View {
                        drops.last.map { "\(drops.count), last at \($0.formatted(date: .omitted, time: .standard))" } ?? "None")
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    /// The connected USB-C ports, which way the power goes, and a button to change it.
+    @ViewBuilder private var portRows: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if !fans.helperInstalled || fans.helperOutdated {
+                HStack {
+                    Button(fans.helperInstalled ? "Update helper" : "Allow port access") { fans.install() }
+                    Spacer()
+                }
+                Text(fans.helperInstalled
+                     ? "The helper is from an older version of the app. It cannot read the ports."
+                     : "Reading the ports needs the same helper as fan control. macOS asks for your password once.")
+                    .font(.callout).foregroundStyle(.secondary)
+            } else if let ports = monitor.usbPorts {
+                let connected = ports.filter(\.connected)
+                if connected.isEmpty {
+                    batteryRow("cable.connector", "Nothing connected", "")
+                }
+                ForEach(connected, id: \.number) { p in portRow(p) }
+            } else if monitor.portError == nil {
+                batteryRow("cable.connector", "Reading the ports", "")
+            }
+            if let e = monitor.portError {
+                Text(e).font(.callout).foregroundStyle(.red).textSelection(.enabled)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func portRow(_ p: UsbPort) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: p.powerConnected ? (p.macGivesPower ? "arrow.up.right" : "arrow.down.left") : "minus")
+                .foregroundStyle(.secondary).frame(width: 20)
+            Text("Port \(p.number): " + (!p.powerConnected ? "no power" : p.macGivesPower ? "Mac gives power" : "Mac takes power"))
+                .lineLimit(1)
+            Spacer(minLength: 8)
+            if monitor.swappingPort == p.number {
+                ProgressView().controlSize(.small)
+            } else if p.hasContract {
+                Button(p.macGivesPower ? "Charge the Mac" : "Charge the device") {
+                    monitor.setPower(port: p.number, macGivesPower: !p.macGivesPower)
+                }
+                .controlSize(.small)
+                .disabled(monitor.swappingPort != nil)
+            }
+        }
+    }
+
+    private var portInfo: String {
+        var text = "Which way the power goes on each USB-C port with a device, from the chip of the port."
+        text += " The Mac and the device agree on the direction when the cable connects. The button asks the device to change it. The device can refuse. Unplugging the cable starts a new agreement."
+        text += " The button is only shown for a device that agreed on the power with USB Power Delivery."
+        text += " The port numbers are the order of the chips in macOS, not marks on the Mac."
+        text += " While the Mac gives power, its battery drains faster."
+        return text
     }
 
     private var chargerInfo: String {

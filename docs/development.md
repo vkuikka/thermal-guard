@@ -15,6 +15,7 @@ swift test            # tests for the alert rules, fan modes, the fan curve and 
 - `Sources/ThermalGuardCore`: sensors, the macOS heat level, the alert rules and the fan curve.
 - `Sources/ThermalGuard`: the app.
 - `Sources/tg-helper`: the root helper for fan speed. The app installs it to `/usr/local/libexec/thermal-guard-helper` with a sudoers rule in `/etc/sudoers.d/thermal-guard`.
+- `Sources/PortChips`: C code that reads the chips of the USB-C ports and sends them commands, on Intel Macs. Needs root.
 - `Sources/tg-probe`: lists SMC keys. `swift run tg-probe T` lists the temperature keys.
 
 ## Popover
@@ -91,7 +92,23 @@ The Charger box on the Power tab is shown on Macs with a battery. It has:
 - **To the battery** or **From the battery:** `PDTR` minus the total. With the power bank, the total was 46.0 W, `PDTR` 19.7 W and the battery power `PPBR` 26.2 W, so the difference matches the battery within 0.1 W. While the Mac uses more than the charger gives, the battery drains although macOS says "charging".
 - **Disconnects since launch:** `IOPSNotificationCreateRunLoopSource` tells the app about each change of the power sources, also short ones. The app reads the power only every 2 to 10 s, so without the notification it would miss drops of a few seconds. `pmset -g log` showed the power bank drop out for 3 s and for 14 s.
 
-macOS does not let apps choose the direction of the power on a USB-C port. The port chips and the other device agree on it when the cable connects.
+macOS does not let apps choose the direction of the power on a USB-C port. The port chips and the other device agree on it when the cable connects. The USB-C ports box can ask for a change, see below.
+
+### USB-C ports
+
+The USB-C ports box on the Power tab shows each port with a device, which way the power goes, and a button that asks the device to change the direction. It is only on Intel Macs.
+
+Each USB-C port of a Thunderbolt 3 Intel Mac has a chip, an Apple CD3217 (Device ID 0xCD3217 in the I/O Registry), which is based on the TI TPS6598x. macOS has a private plugin for these chips, AppleHPMLib, in `AppleHPM.kext`. ThunderboltPatcher (github.com/osy/ThunderboltPatcher, Apache 2.0) uses it, and `Sources/PortChips/AppleHPMLib.h` is from there. Opening the plugin needs root: as a normal user it fails with 0xe00002be. So the helper reads the chips (`tg-helper ports`) and sends the commands (`tg-helper power <port> give|take`).
+
+The registers and commands are from the TI TPS65982 host interface manual:
+
+- Register 0x1A (Status), byte 0: bit 0 plug present, bits 1 to 3 the connection (6 and 7: a device; 4: a cable with no device), bit 5 the power role (1: the Mac gives power), bit 6 the data role.
+- Register 0x3F (Power Status), byte 0: bit 0 power connected, bits 2 and 3 the current (3: a USB Power Delivery contract).
+- The commands `SWSr` (swap to source, the Mac gives power) and `SWSk` (swap to sink, the Mac takes power). The result is in register 0x09: 0 is success and 3 is rejected. AppleHPM refuses commands that it does not know with 0xe00002c6.
+
+The helper sends a command only to a port with a device that has a Power Delivery contract, and waits up to 3 s for the new role. On an i5-1038NG7 with a 20 W USB-C power bank on port 4, `SWSk` (the Mac already took power) returned 0 and changed nothing, and `SWSr` returned 3: the power bank refused, and the Mac kept charging. A swap with a device that accepts it was not tested.
+
+The port numbers are the order of the chips in the I/O Registry. Which number is which port on the Mac was not checked.
 
 ## Alerts
 
@@ -124,7 +141,7 @@ When the lid closes and before the Mac sleeps, the app also sets the fans to Aut
 
 ## Fan helper
 
-macOS does not let normal apps change the fan speed. "Allow fan control" in Settings asks for the admin password once and installs a helper with admin rights. The helper can set the fans to Auto, set them to Max, set a speed for one fan, and check that it works. It can do nothing else.
+macOS does not let normal apps change the fan speed. "Allow fan control" in Settings asks for the admin password once and installs a helper with admin rights. The helper can set the fans to Auto, set them to Max, set a speed for one fan, check that it works, read the USB-C port chips, and ask a port to change the power direction. It can do nothing else. The USB-C ports box on the Power tab uses the same helper. When the installed helper differs from the one in the app, the box shows "Update helper", which installs it again.
 
 - The helper is `/usr/local/libexec/thermal-guard-helper`.
 - The rule in `/etc/sudoers.d/thermal-guard` lets the app use the helper without a password.

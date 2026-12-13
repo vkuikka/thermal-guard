@@ -6,6 +6,9 @@
 //   tg-helper auto             all fans back to system control
 //   tg-helper set <fan> <rpm>  fixed speed, clamped to the fan's min and max
 //   tg-helper max              all fans to max speed
+//   tg-helper ports            prints the state of each USB-C port, one line per port
+//   tg-helper power <port> give|take
+//                              asks the port to change the power direction: the Mac gives or takes power
 import Foundation
 import ThermalGuardCore
 
@@ -35,6 +38,14 @@ case "set":
     guard args.count == 3, let i = Int(args[1]), let rpm = Double(args[2]),
           let f = fans.first(where: { $0.index == i }) else { fail("usage: tg-helper set <fan> <rpm>") }
     setManual(i, rpm: min(max(rpm, f.minRPM), f.maxRPM))
+case "ports":
+    guard let ports = UsbPorts.read() else { fail("cannot read the USB-C port chips") }
+    for p in ports { print(p.line) }
+case "power":
+    guard args.count == 3, let port = Int(args[1]), ["give", "take"].contains(args[2]) else {
+        fail("usage: tg-helper power <port> give|take")
+    }
+    if case .refused(let reason) = UsbPorts.swap(port: port, macGivesPower: args[2] == "give") { fail(reason) }
 default:
-    fail("usage: tg-helper check | auto | max | set <fan> <rpm>")
+    fail("usage: tg-helper check | auto | max | set <fan> <rpm> | ports | power <port> give|take")
 }
