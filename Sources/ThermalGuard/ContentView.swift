@@ -622,13 +622,13 @@ struct ContentView: View {
         }
     }
 
-    /// The power that the charger offers and gives, where the power goes, and the disconnects since launch.
+    /// The power that the charger offers and gives, where the power goes, and the disconnects in the last hour.
     private var chargerRows: some View {
         VStack(alignment: .leading, spacing: 8) {
             if let c = monitor.charger {
                 let details = [c.volts.map { String(format: "%.0f V", $0) }, c.amps.map { String(format: "%.2f A", $0) }]
                     .compactMap { $0 }.joined(separator: " ")
-                batteryRow("powerplug", details.isEmpty ? "Agreed" : "Agreed, \(details)", "\(c.ratedWatts) W")
+                batteryRow("powerplug", details.isEmpty ? "Maximum" : "Maximum, \(details)", "\(c.ratedWatts) W")
                 if let w = c.inWatts {
                     batteryRow("arrow.down.to.line", "Power in", formatWatts(w))
                 }
@@ -644,7 +644,7 @@ struct ContentView: View {
                 batteryRow("powerplug", "Not connected", "")
             }
             let drops = monitor.chargerDisconnects
-            batteryRow("bolt.slash", "Disconnects since launch",
+            batteryRow("bolt.slash", "Disconnects in the last hour",
                        drops.last.map { "\(drops.count), last at \($0.formatted(date: .omitted, time: .standard))" } ?? "None")
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -691,8 +691,8 @@ struct ContentView: View {
                 Spacer(minLength: 8)
                 if monitor.swappingPort == p.number {
                     ProgressView().controlSize(.small)
-                } else if p.hasContract, p.canSwap != false {
-                    Button(p.macGivesPower ? "Charge the Mac" : "Charge the device") {
+                } else if p.hasContract, p.canSwap == true {
+                    Button(p.macGivesPower ? "Charge this Mac" : "Charge the device") {
                         monitor.setPower(port: p.number, macGivesPower: !p.macGivesPower)
                     }
                     .controlSize(.small)
@@ -703,8 +703,14 @@ struct ContentView: View {
                 if !p.offers.isEmpty {
                     Text("Offers " + p.offers.map(\.text).joined(separator: ", "))
                 }
+                if !p.takes.isEmpty {
+                    Text("Takes " + p.takes.map(\.text).joined(separator: ", "))
+                }
                 if p.canSwap == false {
                     Text("This device cannot change the direction.")
+                }
+                if let e = monitor.swapErrors[p.number] {
+                    Text(e).foregroundStyle(.red).textSelection(.enabled)
                 }
             }
             .font(.callout).foregroundStyle(.secondary)
@@ -716,16 +722,16 @@ struct ContentView: View {
     private var portInfo: String {
         var text = "Which way the power goes on each USB-C port with a device, from the chip of the port."
         text += " The Mac and the device agree on the direction when the cable connects. The button asks the device to change it. The device can refuse. Unplugging the cable starts a new agreement."
-        text += " The button is only shown for a device that agreed on the power with USB Power Delivery and did not say that it cannot change the direction. Such a device must refuse every change."
+        text += " The button is only shown for a device that said that it can change the direction. A device that takes power from the Mac says it in the options that it takes. Until it sent them, it has no button."
         text += " The port numbers are the order of the chips in macOS, not marks on the Mac."
         text += " While the Mac gives power, its battery drains faster."
         return text
     }
 
     private var chargerInfo: String {
-        var text = "Agreed is the power that the Mac and the charger agreed on, from macOS. A charger can offer more options, see USB-C ports. Power in is what the Mac takes from it, on average over the same time as the power above."
+        var text = "Maximum is the most power that the charger gives at the voltage that it uses now, from macOS. A charger can have more voltages, see USB-C ports. Power in is what the Mac takes from it, on average over the same time as the power above."
         text += " When the Mac uses more than the power in, the battery gives the rest, also while the charger is connected."
-        text += " Disconnects counts each time the charger stopped giving power, also for a few seconds. A drop can come from the cable, or from a power bank that turns off or changes its power."
+        text += " Disconnects counts each time the charger stopped giving power in the last hour, also for a few seconds. A drop can come from the cable, or from a power bank that turns off or changes its power."
         return text
     }
 

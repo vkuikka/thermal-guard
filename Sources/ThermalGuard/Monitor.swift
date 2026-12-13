@@ -201,12 +201,15 @@ final class Monitor: ObservableObject {
     @Published private(set) var charger: ChargerReading?
     /// The USB-C ports, from the helper. Nil before the first reading and when the helper cannot read them.
     @Published private(set) var usbPorts: [UsbPort]?
-    /// The error of the last port reading or power swap.
+    /// The error of the last port reading.
     @Published private(set) var portError: String?
+    /// Why the last swap on a port failed, by port number. Kept until the device is unplugged.
+    @Published private(set) var swapErrors: [Int: String] = [:]
     /// True while a power swap runs.
     @Published private(set) var swappingPort: Int?
-    /// The times when a charger disconnected since the app started.
+    /// The times when a charger disconnected in the last hour.
     @Published private(set) var chargerDisconnects: [Date] = []
+    static let disconnectWindow: TimeInterval = 3600
     /// The total power of the Mac in the last 2 minutes.
     private var recentUse: [(date: Date, watts: Double)] = []
     /// The average of `recentUse`.
@@ -324,7 +327,8 @@ final class Monitor: ObservableObject {
         chargerWatcher.onChange = { [weak self] connected in
             guard let self else { return }
             if !connected {
-                chargerDisconnects.append(Date())
+                let now = Date()
+                chargerDisconnects = chargerDisconnects.filter { now.timeIntervalSince($0) < Self.disconnectWindow } + [now]
                 charger = nil
             }
         }
@@ -453,6 +457,9 @@ final class Monitor: ObservableObject {
         tickCount += 1
         if tickCount % 2 == 0, visible, tab == .apps { refreshTopApps() }
         if tickCount % 2 == 0, visible, tab == .power { refreshPorts() }
+        if let first = chargerDisconnects.first, now.timeIntervalSince(first) >= Self.disconnectWindow {
+            chargerDisconnects.removeAll { now.timeIntervalSince($0) >= Self.disconnectWindow }
+        }
         if logReadings {
             let watts = snapshot.power.map { "\($0.part.replacingOccurrences(of: " ", with: "_"))=\(String(format: "%.2f", $0.watts))W" }
             let busy = snapshot.speed.map { String(format: " busy=%.2f/%.2f", $0.busySeconds, $0.efficiencyBusySeconds) } ?? ""
@@ -576,8 +583,11 @@ final class Monitor: ObservableObject {
                         self.usbPorts = nil
                         self.portError = e.isEmpty ? "Could not read the USB-C ports." : e
                     } else {
-                        self.usbPorts = UsbPorts.parse(r.output)
+                        let ports = UsbPorts.parse(r.output)
+                        self.usbPorts = ports
                         self.portError = nil
+                        let connected = Set(ports.filter(\.connected).map(\.number))
+                        self.swapErrors = self.swapErrors.filter { connected.contains($0.key) }
                     }
                 }
             }
@@ -588,13 +598,13 @@ final class Monitor: ObservableObject {
     func setPower(port: Int, macGivesPower: Bool) {
         guard swappingPort == nil else { return }
         swappingPort = port
-        portError = nil
+        swapErrors[port] = nil
         DispatchQueue.global(qos: .userInitiated).async {
             let r = FanController.runHelper(["power", String(port), macGivesPower ? "give" : "take"])
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
                     self.swappingPort = nil
-                    if let e = r.error { self.portError = e.isEmpty ? "Could not change the direction." : e }
+                    if let e = r.error { self.swapErrors[port] = e.isEmpty ? "Could not change the direction." : e }
                     self.refreshPorts()
                 }
             }

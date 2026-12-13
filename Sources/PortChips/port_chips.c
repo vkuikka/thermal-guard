@@ -7,7 +7,7 @@
 // commands are from the TI TPS65982 host interface manual. ThunderboltPatcher (github.com/osy/ThunderboltPatcher) uses
 // the same plugin.
 
-enum { kMaxChips = 8, kRegData1 = 0x09, kRegStatus = 0x1A, kRegRxSourceCaps = 0x30, kRegPowerStatus = 0x3F };
+enum { kMaxChips = 8, kRegData1 = 0x09, kRegStatus = 0x1A, kRegRxSourceCaps = 0x30, kRegRxSinkCaps = 0x31, kRegPowerStatus = 0x3F };
 
 static AppleHPMLib **buses[kMaxChips / 2];
 static uint64_t chipAddress[kMaxChips];
@@ -49,6 +49,20 @@ static int readRegister(int i, uint8_t reg, uint8_t *buffer, uint64_t size) {
     return (*d)->Read(d, chipAddress[i], reg, buffer, size, 0, &length) == kIOReturnSuccess && length > 0 ? 0 : -1;
 }
 
+// Reads a list of power options. Byte 0 has the count in bits 0 to 2, then 4 bytes for each option, low byte first.
+// Returns the count.
+static uint8_t readCaps(int index, uint8_t reg, uint32_t pdos[7]) {
+    uint8_t caps[64] = {0};
+    if (readRegister(index, reg, caps, sizeof caps)) return 0;
+    int n = caps[0] & 7;
+    if (n > 7) n = 7;
+    for (int i = 0; i < n; i++) {
+        const uint8_t *b = caps + 1 + 4 * i;
+        pdos[i] = b[0] | b[1] << 8 | b[2] << 16 | (uint32_t)b[3] << 24;
+    }
+    return (uint8_t)n;
+}
+
 int port_chip_status(int index, PortStatus *out) {
     if (index < 0 || index >= port_chips_count()) return -1;
     uint8_t status[64] = {0}, power[64] = {0};
@@ -59,17 +73,8 @@ int port_chip_status(int index, PortStatus *out) {
     out->macIsHost = (status[0] >> 6) & 1;
     out->powerConnected = power[0] & 1;
     out->typeCCurrent = (power[0] >> 2) & 3;
-    // Byte 0: the number of objects in bits 0 to 2. Then 4 bytes for each object, low byte first.
-    uint8_t caps[64] = {0};
-    out->sourcePdoCount = 0;
-    if (readRegister(index, kRegRxSourceCaps, caps, sizeof caps) == 0) {
-        int n = caps[0] & 7;
-        for (int i = 0; i < n && i < 7; i++) {
-            const uint8_t *b = caps + 1 + 4 * i;
-            out->sourcePdos[i] = b[0] | b[1] << 8 | b[2] << 16 | (uint32_t)b[3] << 24;
-        }
-        out->sourcePdoCount = n < 7 ? n : 7;
-    }
+    out->sourcePdoCount = readCaps(index, kRegRxSourceCaps, out->sourcePdos);
+    out->sinkPdoCount = readCaps(index, kRegRxSinkCaps, out->sinkPdos);
     return 0;
 }
 

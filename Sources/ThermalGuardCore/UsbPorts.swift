@@ -2,8 +2,9 @@ import Foundation
 import PortChips
 
 /// The version of the commands of the root helper. Raise it when the helper gets a new command, so the app asks to
-/// install the helper again. 2 added `ports` and `power`. 3 added the power options to `ports`.
-public let helperVersion = 3
+/// install the helper again. 2 added `ports` and `power`. 3 added the power options to `ports`, 4 the
+/// options that the device takes.
+public let helperVersion = 4
 
 /// The state of one USB-C port, from its chip. Reading the chips needs root, so the app gets this from the helper.
 public struct UsbPort: Equatable, Sendable {
@@ -21,9 +22,11 @@ public struct UsbPort: Equatable, Sendable {
     public let hasContract: Bool
     /// The power options that the other device offers while it gives power. Empty while the Mac gives power.
     public let offers: [PowerOption]
+    /// The power options that the other device takes while the Mac gives it power. Empty until the device sent them.
+    public let takes: [PowerOption]
 
     public init(number: Int, connected: Bool, powerConnected: Bool, macGivesPower: Bool, macIsHost: Bool,
-                hasContract: Bool, offers: [PowerOption] = []) {
+                hasContract: Bool, offers: [PowerOption] = [], takes: [PowerOption] = []) {
         self.number = number
         self.connected = connected
         self.powerConnected = powerConnected
@@ -31,13 +34,14 @@ public struct UsbPort: Equatable, Sendable {
         self.macIsHost = macIsHost
         self.hasContract = hasContract
         self.offers = offers
+        self.takes = takes
     }
 
-    /// False when the device said that it cannot swap. A USB Power Delivery device that gives power says so in its
-    /// first power option, and must refuse a swap. Nil when the app does not know. A 20 W power bank on an
-    /// i5-1038NG7 said that it cannot swap.
+    /// False when the device said that it cannot swap. A USB Power Delivery device says so in the first power
+    /// option that it offers or takes, and must then refuse a swap. Nil when the app does not know. A 20 W power bank
+    /// and an iPhone said that they cannot swap.
     public var canSwap: Bool? {
-        guard !macGivesPower, let first = offers.first, first.kind == .fixed else { return nil }
+        guard let first = (macGivesPower ? takes : offers).first, first.kind == .fixed else { return nil }
         return first.dualRole
     }
 
@@ -46,6 +50,7 @@ public struct UsbPort: Equatable, Sendable {
         "port \(number) connected=\(connected ? 1 : 0) power=\(powerConnected ? 1 : 0) "
             + "gives=\(macGivesPower ? 1 : 0) host=\(macIsHost ? 1 : 0) contract=\(hasContract ? 1 : 0) "
             + "offers=" + offers.map { String(format: "%08X", $0.raw) }.joined(separator: ",")
+            + " takes=" + takes.map { String(format: "%08X", $0.raw) }.joined(separator: ",")
     }
 }
 
@@ -66,15 +71,17 @@ public struct PowerOption: Equatable, Sendable {
         }
     }
 
-    /// Only in the first option: the device can swap between giving and taking power.
+    /// Only in the first option, when it is fixed: the device can swap between giving and taking power. The bit is
+    /// at the same place in the options that a device offers and in those that it takes.
     public var dualRole: Bool { kind == .fixed && raw >> 29 & 1 == 1 }
 
     /// For example "9 V 2.22 A" or "3.3 to 11 V 2 A".
     public var text: String {
-        func v(_ x: Double) -> String { x == x.rounded() ? String(format: "%.0f", x) : String(format: "%.1f", x) }
-        func a(_ x: Double) -> String {
-            x == x.rounded() ? String(format: "%.0f", x) : String(format: "%.2f", x).replacingOccurrences(of: "0$", with: "", options: .regularExpression)
+        // Up to 2 decimals, without zeros at the end: 5, 2.4, 1.67, 4.75.
+        func number(_ x: Double) -> String {
+            String(format: "%.2f", x).replacingOccurrences(of: "\\.?0+$", with: "", options: .regularExpression)
         }
+        let v = number, a = number
         switch kind {
         case .fixed:
             return "\(v(Double(raw >> 10 & 0x3FF) * 0.05)) V \(a(Double(raw & 0x3FF) * 0.01)) A"
@@ -99,10 +106,12 @@ public enum UsbPorts {
             var s = PortStatus()
             guard port_chip_status(Int32(i), &s) == 0 else { return nil }
             let pdos = withUnsafeBytes(of: s.sourcePdos) { Array($0.bindMemory(to: UInt32.self)) }
+            let sinkPdos = withUnsafeBytes(of: s.sinkPdos) { Array($0.bindMemory(to: UInt32.self)) }
             return UsbPort(number: Int(i) + 1, connected: s.plugPresent && s.connection >= 6,
                            powerConnected: s.powerConnected, macGivesPower: s.macIsSource, macIsHost: s.macIsHost,
                            hasContract: s.typeCCurrent == 3,
-                           offers: s.macIsSource ? [] : pdos.prefix(Int(s.sourcePdoCount)).map(PowerOption.init))
+                           offers: s.macIsSource ? [] : pdos.prefix(Int(s.sourcePdoCount)).map(PowerOption.init),
+                           takes: s.macIsSource ? sinkPdos.prefix(Int(s.sinkPdoCount)).map(PowerOption.init) : [])
         }
     }
 
@@ -146,9 +155,11 @@ public enum UsbPorts {
             func flag(_ key: String) -> Bool? { values[key].map { $0 == "1" } }
             guard let c = flag("connected"), let p = flag("power"), let g = flag("gives"), let h = flag("host"),
                   let k = flag("contract") else { return nil }
-            let offers = (values["offers"] ?? "").split(separator: ",").compactMap { UInt32($0, radix: 16) }
+            func options(_ key: String) -> [PowerOption] {
+                (values[key] ?? "").split(separator: ",").compactMap { UInt32($0, radix: 16) }.map(PowerOption.init)
+            }
             return UsbPort(number: number, connected: c, powerConnected: p, macGivesPower: g, macIsHost: h, hasContract: k,
-                           offers: offers.map(PowerOption.init))
+                           offers: options("offers"), takes: options("takes"))
         }
     }
 }

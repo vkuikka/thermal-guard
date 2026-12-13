@@ -16,6 +16,8 @@ typedef struct {
     uint8_t typeCCurrent;   // 0: USB default, 1: 1.5 A, 2: 3 A, 3: a USB Power Delivery contract
     uint8_t sourcePdoCount; // the power options that the other device offers, as USB Power Delivery objects
     uint32_t sourcePdos[7];
+    uint8_t sinkPdoCount;   // the power options that the other device takes, when it takes power from the Mac
+    uint32_t sinkPdos[7];
 } PortStatus;
 
 // The number of port chips, or a negative error. Opens them the first time.

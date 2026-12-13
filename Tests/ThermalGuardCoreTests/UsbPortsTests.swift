@@ -11,6 +11,16 @@ final class UsbPortsTests: XCTestCase {
         XCTAssertFalse(PowerOption(raw: Self.powerBank[0]).dualRole)
     }
 
+    /// The power options that an iPhone takes, from register 0x31 while the Mac gave it power.
+    func testIPhoneTakes() {
+        let options = [0x0C01_90FF, 0x53B1_7C72, 0x93B1_7CFF].map { PowerOption(raw: $0) }
+        XCTAssertEqual(options.map(\.text), ["5 V 2.55 A", "4.75 to 15.75 V 28.5 W", "4.75 to 15.75 V 2.55 A"])
+        let p = UsbPort(number: 1, connected: true, powerConnected: true, macGivesPower: true, macIsHost: true,
+                        hasContract: true, takes: options)
+        XCTAssertEqual(p.canSwap, false)
+        XCTAssertEqual(UsbPorts.parse(p.line), [p])
+    }
+
     func testCanSwap() {
         func port(gives: Bool, first: UInt32?) -> UsbPort {
             UsbPort(number: 1, connected: true, powerConnected: true, macGivesPower: gives, macIsHost: false,
@@ -26,7 +36,7 @@ final class UsbPortsTests: XCTestCase {
     func testLineRoundTrip() {
         let p = UsbPort(number: 4, connected: true, powerConnected: true, macGivesPower: false, macIsHost: false,
                         hasContract: true, offers: Self.powerBank.map(PowerOption.init))
-        XCTAssertEqual(p.line, "port 4 connected=1 power=1 gives=0 host=0 contract=1 offers=080190F0,0002D0DE,0003C0A7,C0DC2128")
+        XCTAssertEqual(p.line, "port 4 connected=1 power=1 gives=0 host=0 contract=1 offers=080190F0,0002D0DE,0003C0A7,C0DC2128 takes=")
         XCTAssertEqual(UsbPorts.parse(p.line), [p])
         let empty = UsbPort(number: 1, connected: false, powerConnected: false, macGivesPower: false, macIsHost: false,
                             hasContract: false)

@@ -87,10 +87,10 @@ The battery's own current (`Amperage` and `InstantAmperage`) is not used: on an 
 
 The Charger box on the Power tab is shown on Macs with a battery. It has:
 
-- **Agreed:** the power, voltage and current that the Mac and the charger agreed on, from `IOPSCopyExternalPowerAdapterDetails` (`Watts`, `AdapterVoltage` in mV, `Current` in mA). `pmset -g ac` prints the same values. A USB-C power bank on the i5-1038NG7 offered 20 W at 12 V and 1.67 A, and macOS called it "pd charger".
+- **Maximum:** the most power that the charger gives at the voltage it uses now, with that voltage and current, from `IOPSCopyExternalPowerAdapterDetails` (`Watts`, `AdapterVoltage` in mV, `Current` in mA). `pmset -g ac` prints the same values. A USB-C power bank on the i5-1038NG7 offered 20 W at 12 V and 1.67 A, and macOS called it "pd charger".
 - **Power in:** the SMC key `PDTR`, the power that comes in from the charger. The app averages it like `PSTR`. With the power bank it read 19.7 W.
 - **To the battery** or **From the battery:** `PDTR` minus the total. With the power bank, the total was 46.0 W, `PDTR` 19.7 W and the battery power `PPBR` 26.2 W, so the difference matches the battery within 0.1 W. While the Mac uses more than the charger gives, the battery drains although macOS says "charging".
-- **Disconnects since launch:** `IOPSNotificationCreateRunLoopSource` tells the app about each change of the power sources, also short ones. The app reads the power only every 2 to 10 s, so without the notification it would miss drops of a few seconds. `pmset -g log` showed the power bank drop out for 3 s and for 14 s.
+- **Disconnects in the last hour:** the count and the time of the last one. `IOPSNotificationCreateRunLoopSource` tells the app about each change of the power sources, also short ones. The app reads the power only every 2 to 10 s, so without the notification it would miss drops of a few seconds. `pmset -g log` showed the power bank drop out for 3 s and for 14 s.
 
 macOS does not let apps choose the direction of the power on a USB-C port. The port chips and the other device agree on it when the cable connects. The USB-C ports box can ask for a change, see below.
 
@@ -108,7 +108,7 @@ The registers and commands are from the TI TPS65982 host interface manual:
 
 - Register 0x30 (received source capabilities): the power options that the other device offers. Byte 0 has the count in bits 0 to 2, then 4 bytes for each option, low byte first, in the layout of the USB Power Delivery specification. The power bank offered 5 V 2.4 A, 9 V 2.22 A, 12 V 1.67 A and 3.3 to 11 V 2 A.
 
-The first power option of a device has a "dual-role power" bit (bit 29). A device without it cannot swap and must refuse every swap. The power bank does not set it. The box shows "This device cannot change the direction" for such a device and has no button. The Mac itself sets the bit in the options it offers (register 0x32).
+The first power option of a device has a "dual-role power" bit (bit 29). A device without it cannot swap and must refuse every swap. The power bank does not set it. The box shows "This device cannot change the direction" for such a device. The button is shown only for a device whose first power option has the bit. A device that takes power from the Mac does not send its options, so it has no button. With an iPhone on port 1 the Mac gave power and register 0x30 was empty. The command `GSrC`, which asks the device for its options, timed out (0xe00002d6) on the power bank's port. When a swap fails, the message stays under the port until the device is unplugged. The Mac itself sets the bit in the options it offers (register 0x32).
 
 The helper sends a command only to a port with a device that has a Power Delivery contract and did not say that it cannot swap, and waits up to 3 s for the new role. On an i5-1038NG7 with a 20 W USB-C power bank on port 4, `SWSk` (the Mac already took power) returned 0 and changed nothing, and `SWSr` returned 3: the power bank refused, and the Mac kept charging. A swap with a device that accepts it was not tested.
 
