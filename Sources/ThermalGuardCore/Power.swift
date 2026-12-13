@@ -15,7 +15,9 @@ public struct PowerReading: Equatable, Sendable, Identifiable {
 }
 
 /// Reads the power. On Apple silicon the chip counts the energy that the CPU, the GPU, the memory and the Neural
-/// Engine use (IOReport, group "Energy Model"), and the app divides it by the time since the reading before. The SMC
+/// Engine use (IOReport, group "Energy Model"), and the app divides it by the time since the reading before. On Intel
+/// the chip counts the energy of the whole chip and of the graphics (IOReport, group "pmtelemetry_cpu"), and the CPU
+/// is the chip without the graphics. The SMC
 /// gives the total power of the Mac ("PSTR") and on Intel the power of the CPU and the GPU.
 public enum PowerMeter {
     public static let total = "Total"
@@ -45,7 +47,8 @@ public enum PowerMeter {
     /// The SMC keys that this Mac has. Read once, so the app does not ask for missing keys on each tick.
     static let presentKeys = firstPresent(smcKeys) { SMCReader.double($0) != nil }
     /// True when the CPU power is from "PC0R", the whole CPU chip. It rose from 15 to 24 W under a GPU load alone.
-    public static var cpuIncludesGraphics: Bool { presentKeys.contains { $0.key == "PC0R" } }
+    /// On Intel the CPU power is from the chip's counters, when macOS has them, and then it does not include the graphics.
+    public static var cpuIncludesGraphics: Bool { !counts && presentKeys.contains { $0.key == "PC0R" } }
 
     /// The first key of each part for which `has` is true.
     static func firstPresent(_ keys: [(key: String, part: String)], has: (String) -> Bool) -> [(key: String, part: String)] {
@@ -55,7 +58,7 @@ public enum PowerMeter {
     /// The SMC readings since the last `read()`, added up by part.
     private static var smcSums: [String: (watts: Double, count: Int)] = [:]
     private static let counts: Bool = {
-        guard SMCReader.isAppleSilicon, energy_open() != 0 else { return false }
+        guard energy_open() != 0 else { return false }
         lastRead = ProcessInfo.processInfo.systemUptime
         return true
     }()
@@ -87,7 +90,8 @@ public enum PowerMeter {
                 chip[part] == nil && s.count > 0 ? PowerReading(part: part, watts: s.watts / Double(s.count)) : nil
             }
         }
-        return combine(chip: chip, smc: smc)
+        // On Intel the chip counts only the CPU and the GPU, so the rest would be most of the total. It is not shown.
+        return combine(chip: chip, smc: smc, addRest: SMCReader.isAppleSilicon)
     }
 
     /// The middle value. The app shows the rest of the Mac as the median of its last three readings: when the load
@@ -115,14 +119,14 @@ public enum PowerMeter {
     /// Puts the readings in display order. With chip readings and a total, adds the rest of the Mac. The SMC lags
     /// about a second behind the chip, so the rest can come out below 0 for a moment when the load changes. Then it
     /// is 0.
-    static func combine(chip: [String: Double], smc: [PowerReading]) -> [PowerReading] {
+    static func combine(chip: [String: Double], smc: [PowerReading], addRest: Bool = true) -> [PowerReading] {
         var all = chip.map { PowerReading(part: $0.key, watts: $0.value) } + smc
         if !chip.isEmpty, let i = all.firstIndex(where: { $0.part == total }) {
             // When a load starts, the SMC total lags 1 to 2 s behind the chip, and was 5 W while the CPU used 15 W.
             // The total is at least the sum of the parts.
             let chipSum = chip.values.reduce(0, +)
             all[i] = PowerReading(part: total, watts: max(all[i].watts, chipSum))
-            all.append(PowerReading(part: rest, watts: all[i].watts - chipSum))
+            if addRest { all.append(PowerReading(part: rest, watts: all[i].watts - chipSum)) }
         }
         return parts.compactMap { p in all.first { $0.part == p } }
     }

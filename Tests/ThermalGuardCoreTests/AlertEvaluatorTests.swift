@@ -372,6 +372,12 @@ final class PowerTests: XCTestCase {
         XCTAssertEqual(PowerMeter.median([4.0, 6.0]), 5.0)
         XCTAssertNil(PowerMeter.median([]))
         // On Intel the SMC gives the CPU and the total, and there is no rest.
+        // Intel with the chip's counters: the CPU from "PC0R" is replaced by the counters, and there is no rest.
+        let counters = PowerMeter.combine(chip: ["CPU": 4.3, "GPU": 0.7],
+                                          smc: [PowerReading(part: "CPU", watts: 8), PowerReading(part: PowerMeter.total, watts: 12)],
+                                          addRest: false)
+        XCTAssertEqual(counters.map(\.part), ["CPU", "GPU", PowerMeter.total])
+        XCTAssertEqual(counters.map(\.watts), [4.3, 0.7, 12])
         let intel = PowerMeter.combine(chip: [:], smc: [PowerReading(part: "CPU", watts: 8), PowerReading(part: PowerMeter.total, watts: 20)])
         XCTAssertEqual(intel.map(\.part), ["CPU", PowerMeter.total])
     }
