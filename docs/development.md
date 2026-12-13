@@ -82,6 +82,17 @@ The Battery time box on the Power tab shows how long the battery lasts: the ener
 
 The battery's own current (`Amperage` and `InstantAmperage`) is not used: on an M2 Pro it changed only once in 16 s while the load went from 4 to 15 W. `PSTR` followed the load within about 1 s.
 
+### Charger
+
+The Charger box on the Power tab is shown on Macs with a battery. It has:
+
+- **Offers:** the power, voltage and current that the charger offers, from `IOPSCopyExternalPowerAdapterDetails` (`Watts`, `AdapterVoltage` in mV, `Current` in mA). `pmset -g ac` prints the same values. A USB-C power bank on the i5-1038NG7 offered 20 W at 12 V and 1.67 A, and macOS called it "pd charger".
+- **Power in:** the SMC key `PDTR`, the power that comes in from the charger. The app averages it like `PSTR`. With the power bank it read 19.7 W.
+- **To the battery** or **From the battery:** `PDTR` minus the total. With the power bank, the total was 46.0 W, `PDTR` 19.7 W and the battery power `PPBR` 26.2 W, so the difference matches the battery within 0.1 W. While the Mac uses more than the charger gives, the battery drains although macOS says "charging".
+- **Disconnects since launch:** `IOPSNotificationCreateRunLoopSource` tells the app about each change of the power sources, also short ones. The app reads the power only every 2 to 10 s, so without the notification it would miss drops of a few seconds. `pmset -g log` showed the power bank drop out for 3 s and for 14 s.
+
+macOS does not let apps choose the direction of the power on a USB-C port. The port chips and the other device agree on it when the cable connects.
+
 ## Alerts
 
 | Alert | Condition | Actions |

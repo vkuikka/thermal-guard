@@ -516,6 +516,12 @@ struct ContentView: View {
                         InfoButton(text: batteryInfo(battery))
                     }
                 }
+                GroupBox { chargerRows.padding(4) } label: {
+                    HStack(spacing: 6) {
+                        Label("Charger", systemImage: "powerplug")
+                        InfoButton(text: chargerInfo)
+                    }
+                }
             }
             if monitor.power.isEmpty && monitor.battery == nil {
                 Text("This Mac gives no power readings.").foregroundStyle(.secondary)
@@ -605,6 +611,41 @@ struct ContentView: View {
             Spacer(minLength: 8)
             Text(value).monospacedDigit()
         }
+    }
+
+    /// The power that the charger offers and gives, where the power goes, and the disconnects since launch.
+    private var chargerRows: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if let c = monitor.charger {
+                let details = [c.volts.map { String(format: "%.0f V", $0) }, c.amps.map { String(format: "%.2f A", $0) }]
+                    .compactMap { $0 }.joined(separator: ", ")
+                batteryRow("powerplug", details.isEmpty ? "Offers" : "Offers, \(details)", "\(c.ratedWatts) W")
+                if let w = c.inWatts {
+                    batteryRow("arrow.down.to.line", "Power in", formatWatts(w))
+                }
+                if let total = monitor.power.first(where: { $0.part == PowerMeter.total })?.watts,
+                   let w = c.batteryWatts(total: total) {
+                    if w >= 0 {
+                        batteryRow("battery.100percent.bolt", "To the battery", formatWatts(w))
+                    } else {
+                        batteryRow("battery.25percent", "From the battery", formatWatts(-w))
+                    }
+                }
+            } else {
+                batteryRow("powerplug", "Not connected", "")
+            }
+            let drops = monitor.chargerDisconnects
+            batteryRow("bolt.slash", "Disconnects since launch",
+                       drops.last.map { "\(drops.count), last at \($0.formatted(date: .omitted, time: .standard))" } ?? "None")
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var chargerInfo: String {
+        var text = "Offers is the power that the charger can give, from macOS. Power in is what the Mac takes from it, on average over the same time as the power above."
+        text += " When the Mac uses more than the power in, the battery gives the rest, also while the charger is connected."
+        text += " Disconnects counts each time the charger stopped giving power, also for a few seconds. A drop can come from the cable, or from a power bank that turns off or changes its power."
+        return text
     }
 
     private func batteryInfo(_ b: BatteryReading) -> String {

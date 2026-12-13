@@ -150,6 +150,7 @@ final class Monitor: ObservableObject {
     /// True while the lid is closed and the Mac will sleep. False while the lid is closed with another display in use.
     private var lidClosed = false
     private let lid = LidWatcher()
+    private let chargerWatcher = ChargerWatcher()
     /// While this is true the fans are on Auto and the app does not change them.
     private var fansPaused: Bool {
         switch fansAutoWhen {
@@ -196,6 +197,10 @@ final class Monitor: ObservableObject {
     @Published private(set) var powerPeaks: PowerPeaks
     /// The last battery reading. Nil on a Mac without a battery.
     @Published private(set) var battery: BatteryReading?
+    /// The connected charger. Nil when none is connected.
+    @Published private(set) var charger: ChargerReading?
+    /// The times when a charger disconnected since the app started.
+    @Published private(set) var chargerDisconnects: [Date] = []
     /// The total power of the Mac in the last 2 minutes.
     private var recentUse: [(date: Date, watts: Double)] = []
     /// The average of `recentUse`.
@@ -310,6 +315,14 @@ final class Monitor: ObservableObject {
         // The lid message comes at once when the lid closes. Sleep starts some seconds later.
         lid.onChange = { [weak self] closed in self?.lidChanged(closed: closed) }
         lid.start()
+        chargerWatcher.onChange = { [weak self] connected in
+            guard let self else { return }
+            if !connected {
+                chargerDisconnects.append(Date())
+                charger = nil
+            }
+        }
+        if !Demo.isOn { chargerWatcher.start() }
         let workspace = NSWorkspace.shared.notificationCenter
         workspace.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.willSleep() }
@@ -401,7 +414,11 @@ final class Monitor: ObservableObject {
             power = readings
             if !Demo.isOn, powerPeaks.add(power) { savePowerPeaks() }
         }
-        if let b = snapshot.battery { battery = b }
+        // The app reads the charger together with the battery. Without a battery reading, it did not read either.
+        if let b = snapshot.battery {
+            battery = b
+            charger = snapshot.charger
+        }
         if let total = snapshot.power.first(where: { $0.part == PowerMeter.total })?.watts {
             recentUse.append((now, total))
             recentUse.removeAll { now.timeIntervalSince($0.date) > 120 }

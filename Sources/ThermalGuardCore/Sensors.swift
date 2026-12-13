@@ -76,11 +76,14 @@ public struct Snapshot: Equatable, Sendable {
     public let power: [PowerReading]
     /// Nil on a Mac without a battery, and when the app did not read it.
     public let battery: BatteryReading?
+    /// Nil when no charger is connected, and when the app did not read it. The app reads it with the battery.
+    public let charger: ChargerReading?
     /// Speed limit that macOS sets, in percent. 100 means no limit.
     public let macOSSpeedLimit: Int?
 
     public init(date: Date, cpuCelsius: Double?, sensors: [Sensor], fans: [Fan], pressure: ThermalPressure,
-                speed: SpeedReading?, power: [PowerReading] = [], battery: BatteryReading? = nil, macOSSpeedLimit: Int?) {
+                speed: SpeedReading?, power: [PowerReading] = [], battery: BatteryReading? = nil, charger: ChargerReading? = nil,
+                macOSSpeedLimit: Int?) {
         self.date = date
         self.cpuCelsius = cpuCelsius
         self.sensors = sensors
@@ -89,6 +92,7 @@ public struct Snapshot: Equatable, Sendable {
         self.speed = speed
         self.power = power
         self.battery = battery
+        self.charger = charger
         self.macOSSpeedLimit = macOSSpeedLimit
     }
 }
@@ -402,7 +406,7 @@ public enum SMCReader {
     }
 
     /// With `allSensors` false, only the CPU sensor is read. The alerts need only that one.
-    /// With `measureSpeed` false, the speed, the power and the battery are not read. With `fans` given, the fans are not read and the
+    /// With `measureSpeed` false, the speed, the power, the battery and the charger are not read. With `fans` given, the fans are not read and the
     /// snapshot uses those.
     public static func snapshot(now: Date = Date(), allSensors: Bool = true, measureSpeed: Bool = true,
                                 fans knownFans: [Fan]? = nil) -> Snapshot {
@@ -416,9 +420,12 @@ public enum SMCReader {
             ?? sensors.filter { $0.key.hasPrefix("TC") && $0.key.hasSuffix("C") }.map(\.celsius).max()
             ?? sensors.first { $0.key == "TC0P" }?.celsius
         if !measureSpeed { PowerMeter.sampleSMC() }
+        // The same order as before the charger: the speed, then the power. The charger needs the power read first.
+        let speed = measureSpeed ? CPUSpeed.measure(now: now) : nil
+        let power = measureSpeed ? PowerMeter.read() : []
         return Snapshot(date: now, cpuCelsius: cpu, sensors: sensors, fans: knownFans ?? fans(), pressure: .current(),
-                        speed: measureSpeed ? CPUSpeed.measure(now: now) : nil,
-                        power: measureSpeed ? PowerMeter.read() : [], battery: measureSpeed ? BatteryMeter.read() : nil,
+                        speed: speed, power: power, battery: measureSpeed ? BatteryMeter.read() : nil,
+                        charger: measureSpeed ? ChargerMeter.read(inWatts: PowerMeter.chargerWatts) : nil,
                         macOSSpeedLimit: CPUSpeed.macOSLimit())
     }
 }
