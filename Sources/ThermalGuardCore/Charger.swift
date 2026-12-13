@@ -5,6 +5,8 @@ import IOKit.ps
 public struct ChargerReading: Equatable, Sendable {
     /// The power that the charger offers, from macOS. A power bank on an i5-1038NG7 offered 20 W at 12 V and 1.67 A.
     public let ratedWatts: Int
+    /// The name that the charger reports, for example "96W USB-C Power Adapter". Nil when it reports none.
+    public var name: String? = nil
     public let volts: Double?
     public let amps: Double?
     /// The power that comes in from the charger, on average since the reading before (SMC key "PDTR"). Nil on a Mac
@@ -53,6 +55,8 @@ public enum ChargerMeter {
         guard let watts = int(kIOPSPowerAdapterWattsKey), watts > 0 else { return nil }
         let mV = int("AdapterVoltage").flatMap { $0 > 0 ? Double($0) / 1000 : nil }
         let mA = int(kIOPSPowerAdapterCurrentKey).flatMap { $0 > 0 ? Double($0) / 1000 : nil }
-        return ChargerReading(ratedWatts: watts, volts: mV, amps: mA, inWatts: inWatts, batteryOutWatts: batteryOutWatts)
+        var r = ChargerReading(ratedWatts: watts, volts: mV, amps: mA, inWatts: inWatts, batteryOutWatts: batteryOutWatts)
+        r.name = (d["Name"] as? String).flatMap { $0.trimmingCharacters(in: .whitespaces).isEmpty ? nil : $0 }
+        return r
     }
 }

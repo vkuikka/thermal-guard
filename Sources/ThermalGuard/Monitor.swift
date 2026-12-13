@@ -201,6 +201,8 @@ final class Monitor: ObservableObject {
     @Published private(set) var charger: ChargerReading?
     /// The USB-C ports, from the helper. Nil before the first reading and when the helper cannot read them.
     @Published private(set) var usbPorts: [UsbPort]?
+    /// The charge limit that macOS has set, read while the battery does not charge.
+    @Published var chargeHold: ChargeHold?
     /// The USB-C port number that macOS uses for each port chip, by chip number. It does not change, so the app reads
     /// it once.
     private(set) lazy var usbCNumbers: [Int: Int] = Demo.isOn ? [:] : UsbPorts.usbCNumbers()
@@ -433,6 +435,8 @@ final class Monitor: ObservableObject {
         if let b = snapshot.battery {
             battery = b
             charger = snapshot.charger
+            let hold = !Demo.isOn && !b.onBattery && !b.charging ? ChargeHold.read() : nil
+            if hold != chargeHold { chargeHold = hold }
         }
         if let total = snapshot.power.first(where: { $0.part == PowerMeter.total })?.watts {
             recentUse.append((now, total))

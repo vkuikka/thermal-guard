@@ -75,3 +75,54 @@ public enum BatteryMeter {
                               onBattery: onBattery, charging: (p["IsCharging"] as? Bool) ?? false, macOSMinutesLeft: minutes)
     }
 }
+
+/// A limit that macOS sets on charging, for example Optimized Battery Charging holding the battery at 80%. macOS
+/// (powerd) keeps the limits in /Library/Preferences/com.apple.powerd.charging.plist, which every user can read. The
+/// file has "policies", a keyed archive of `ChargeCtrlPolicy` objects with "reason", "soclimit" (percent) and
+/// "terminated".
+public struct ChargeHold: Equatable, Sendable {
+    /// The reason that powerd gives, for example "optimizedBatteryCharging".
+    public let reason: String
+    public let limitPercent: Int
+
+    /// The reason as words, for example "Optimized battery charging" for "optimizedBatteryCharging".
+    public var reasonText: String {
+        var words: [String] = []
+        for c in reason {
+            if c.isUppercase || words.isEmpty { words.append(String(c).lowercased()) } else { words[words.count - 1].append(c) }
+        }
+        let text = words.joined(separator: " ")
+        return text.prefix(1).uppercased() + text.dropFirst()
+    }
+
+    static let file = URL(fileURLWithPath: "/Library/Preferences/com.apple.powerd.charging.plist")
+
+    public static func read() -> ChargeHold? {
+        guard let data = try? Data(contentsOf: file) else { return nil }
+        return parse(data)
+    }
+
+    /// The first limit that has not ended.
+    static func parse(_ fileData: Data) -> ChargeHold? {
+        guard let top = try? PropertyListSerialization.propertyList(from: fileData, format: nil) as? [String: Any],
+              let archive = top["policies"] as? Data,
+              let root = try? PropertyListSerialization.propertyList(from: archive, format: nil) as? [String: Any],
+              let objects = root["$objects"] as? [Any] else { return nil }
+        for case let policy as [String: Any] in objects {
+            guard let limit = (policy["soclimit"] as? NSNumber)?.intValue,
+                  (policy["terminated"] as? Bool) != true,
+                  let index = policy["reason"].flatMap(uidIndex), index < objects.count,
+                  let reason = objects[index] as? String else { continue }
+            return ChargeHold(reason: reason, limitPercent: limit)
+        }
+        return nil
+    }
+
+    /// The index in "$objects" that a keyed archive reference points to. Foundation has no public type for it, but
+    /// its description is "<CFKeyedArchiverUID 0x...>{value = 3}".
+    private static func uidIndex(_ uid: Any) -> Int? {
+        let text = String(describing: uid)
+        guard let r = text.range(of: "value = ") else { return nil }
+        return Int(text[r.upperBound...].prefix { $0.isNumber })
+    }
+}

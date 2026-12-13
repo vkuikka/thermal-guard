@@ -639,7 +639,9 @@ struct ContentView: View {
             if let c = monitor.charger {
                 let details = [c.volts.map { String(format: "%.0f V", $0) }, c.amps.map { String(format: "%.2f A", $0) }]
                     .compactMap { $0 }.joined(separator: " ")
-                batteryRow("powerplug", details.isEmpty ? "Maximum" : "Maximum, \(details)", "\(c.ratedWatts) W")
+                if let name = c.name { batteryRow("powerplug", name, "") }
+                batteryRow(c.name == nil ? "powerplug" : "gauge.with.dots.needle.100percent",
+                           details.isEmpty ? "Maximum" : "Maximum, \(details)", "\(c.ratedWatts) W")
                 if let w = c.inWatts {
                     batteryRow("arrow.down.to.line", "Power in", formatWatts(w))
                 }
@@ -647,7 +649,7 @@ struct ContentView: View {
                     switch c.batteryFlow(total: total, charging: monitor.battery?.charging ?? false) {
                     case .charging(let w): batteryRow("battery.100percent.bolt", "To the battery", formatWatts(w))
                     case .giving(let w): batteryRow("battery.25percent", "From the battery", formatWatts(w))
-                    case .idle: batteryRow("battery.100percent", "Battery", "Not charging")
+                    case .idle: notChargingRow
                     }
                 }
             } else {
@@ -658,6 +660,19 @@ struct ContentView: View {
                        drops.last.map { "\(drops.count), last at \($0.formatted(date: .omitted, time: .standard))" } ?? "None")
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    /// Why the battery does not charge, when the app can tell.
+    @ViewBuilder private var notChargingRow: some View {
+        if let b = monitor.battery, b.percent >= 100 {
+            batteryRow("battery.100percent", "Battery", "Full")
+        } else if let hold = monitor.chargeHold, let b = monitor.battery, b.percent >= hold.limitPercent - 1 {
+            batteryRow("battery.75percent", "Battery", "Held at \(hold.limitPercent)%")
+            Text("By " + hold.reasonText.lowercased() + " in macOS.")
+                .font(.callout).foregroundStyle(.secondary).padding(.leading, 28)
+        } else {
+            batteryRow("battery.100percent", "Battery", "Not charging")
+        }
     }
 
     /// The connected USB-C ports, which way the power goes, and a button to change it.
