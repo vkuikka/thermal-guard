@@ -627,8 +627,8 @@ struct ContentView: View {
         VStack(alignment: .leading, spacing: 8) {
             if let c = monitor.charger {
                 let details = [c.volts.map { String(format: "%.0f V", $0) }, c.amps.map { String(format: "%.2f A", $0) }]
-                    .compactMap { $0 }.joined(separator: ", ")
-                batteryRow("powerplug", details.isEmpty ? "Offers" : "Offers, \(details)", "\(c.ratedWatts) W")
+                    .compactMap { $0 }.joined(separator: " ")
+                batteryRow("powerplug", details.isEmpty ? "Agreed" : "Agreed, \(details)", "\(c.ratedWatts) W")
                 if let w = c.inWatts {
                     batteryRow("arrow.down.to.line", "Power in", formatWatts(w))
                 }
@@ -662,6 +662,7 @@ struct ContentView: View {
                      ? "The helper is from an older version of the app. It cannot read the ports."
                      : "Reading the ports needs the same helper as fan control. macOS asks for your password once.")
                     .font(.callout).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             } else if let ports = monitor.usbPorts {
                 let connected = ports.filter(\.connected)
                 if connected.isEmpty {
@@ -673,41 +674,56 @@ struct ContentView: View {
             }
             if let e = monitor.portError {
                 Text(e).font(.callout).foregroundStyle(.red).textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
+    /// One port: which way the power goes, the swap button, and what the device offers.
     private func portRow(_ p: UsbPort) -> some View {
-        HStack(spacing: 8) {
-            Image(systemName: p.powerConnected ? (p.macGivesPower ? "arrow.up.right" : "arrow.down.left") : "minus")
-                .foregroundStyle(.secondary).frame(width: 20)
-            Text("Port \(p.number): " + (!p.powerConnected ? "no power" : p.macGivesPower ? "Mac gives power" : "Mac takes power"))
-                .lineLimit(1)
-            Spacer(minLength: 8)
-            if monitor.swappingPort == p.number {
-                ProgressView().controlSize(.small)
-            } else if p.hasContract {
-                Button(p.macGivesPower ? "Charge the Mac" : "Charge the device") {
-                    monitor.setPower(port: p.number, macGivesPower: !p.macGivesPower)
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 8) {
+                Image(systemName: p.powerConnected ? (p.macGivesPower ? "arrow.up.right" : "arrow.down.left") : "minus")
+                    .foregroundStyle(.secondary).frame(width: 20)
+                Text("Port \(p.number): " + (!p.powerConnected ? "no power" : p.macGivesPower ? "Mac gives power" : "Mac takes power"))
+                    .lineLimit(1)
+                Spacer(minLength: 8)
+                if monitor.swappingPort == p.number {
+                    ProgressView().controlSize(.small)
+                } else if p.hasContract, p.canSwap != false {
+                    Button(p.macGivesPower ? "Charge the Mac" : "Charge the device") {
+                        monitor.setPower(port: p.number, macGivesPower: !p.macGivesPower)
+                    }
+                    .controlSize(.small)
+                    .disabled(monitor.swappingPort != nil)
                 }
-                .controlSize(.small)
-                .disabled(monitor.swappingPort != nil)
             }
+            Group {
+                if !p.offers.isEmpty {
+                    Text("Offers " + p.offers.map(\.text).joined(separator: ", "))
+                }
+                if p.canSwap == false {
+                    Text("This device cannot change the direction.")
+                }
+            }
+            .font(.callout).foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.leading, 28)
         }
     }
 
     private var portInfo: String {
         var text = "Which way the power goes on each USB-C port with a device, from the chip of the port."
         text += " The Mac and the device agree on the direction when the cable connects. The button asks the device to change it. The device can refuse. Unplugging the cable starts a new agreement."
-        text += " The button is only shown for a device that agreed on the power with USB Power Delivery."
+        text += " The button is only shown for a device that agreed on the power with USB Power Delivery and did not say that it cannot change the direction. Such a device must refuse every change."
         text += " The port numbers are the order of the chips in macOS, not marks on the Mac."
         text += " While the Mac gives power, its battery drains faster."
         return text
     }
 
     private var chargerInfo: String {
-        var text = "Offers is the power that the charger can give, from macOS. Power in is what the Mac takes from it, on average over the same time as the power above."
+        var text = "Agreed is the power that the Mac and the charger agreed on, from macOS. A charger can offer more options, see USB-C ports. Power in is what the Mac takes from it, on average over the same time as the power above."
         text += " When the Mac uses more than the power in, the battery gives the rest, also while the charger is connected."
         text += " Disconnects counts each time the charger stopped giving power, also for a few seconds. A drop can come from the cable, or from a power bank that turns off or changes its power."
         return text

@@ -14,6 +14,8 @@ typedef struct {
     bool macIsSource;       // true while the Mac gives power on this port
     bool macIsHost;         // true while the Mac is the USB host (data role)
     uint8_t typeCCurrent;   // 0: USB default, 1: 1.5 A, 2: 3 A, 3: a USB Power Delivery contract
+    uint8_t sourcePdoCount; // the power options that the other device offers, as USB Power Delivery objects
+    uint32_t sourcePdos[7];
 } PortStatus;
 
 // The number of port chips, or a negative error. Opens them the first time.

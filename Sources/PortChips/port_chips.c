@@ -7,7 +7,7 @@
 // commands are from the TI TPS65982 host interface manual. ThunderboltPatcher (github.com/osy/ThunderboltPatcher) uses
 // the same plugin.
 
-enum { kMaxChips = 8, kRegData1 = 0x09, kRegStatus = 0x1A, kRegPowerStatus = 0x3F };
+enum { kMaxChips = 8, kRegData1 = 0x09, kRegStatus = 0x1A, kRegRxSourceCaps = 0x30, kRegPowerStatus = 0x3F };
 
 static AppleHPMLib **buses[kMaxChips / 2];
 static uint64_t chipAddress[kMaxChips];
@@ -59,6 +59,17 @@ int port_chip_status(int index, PortStatus *out) {
     out->macIsHost = (status[0] >> 6) & 1;
     out->powerConnected = power[0] & 1;
     out->typeCCurrent = (power[0] >> 2) & 3;
+    // Byte 0: the number of objects in bits 0 to 2. Then 4 bytes for each object, low byte first.
+    uint8_t caps[64] = {0};
+    out->sourcePdoCount = 0;
+    if (readRegister(index, kRegRxSourceCaps, caps, sizeof caps) == 0) {
+        int n = caps[0] & 7;
+        for (int i = 0; i < n && i < 7; i++) {
+            const uint8_t *b = caps + 1 + 4 * i;
+            out->sourcePdos[i] = b[0] | b[1] << 8 | b[2] << 16 | (uint32_t)b[3] << 24;
+        }
+        out->sourcePdoCount = n < 7 ? n : 7;
+    }
     return 0;
 }
 

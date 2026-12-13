@@ -2,8 +2,8 @@ import Foundation
 import PortChips
 
 /// The version of the commands of the root helper. Raise it when the helper gets a new command, so the app asks to
-/// install the helper again. 2 added `ports` and `power`.
-public let helperVersion = 2
+/// install the helper again. 2 added `ports` and `power`. 3 added the power options to `ports`.
+public let helperVersion = 3
 
 /// The state of one USB-C port, from its chip. Reading the chips needs root, so the app gets this from the helper.
 public struct UsbPort: Equatable, Sendable {
@@ -19,21 +19,72 @@ public struct UsbPort: Equatable, Sendable {
     public let macIsHost: Bool
     /// The two sides agreed on a voltage with USB Power Delivery. A role swap needs this.
     public let hasContract: Bool
+    /// The power options that the other device offers while it gives power. Empty while the Mac gives power.
+    public let offers: [PowerOption]
 
     public init(number: Int, connected: Bool, powerConnected: Bool, macGivesPower: Bool, macIsHost: Bool,
-                hasContract: Bool) {
+                hasContract: Bool, offers: [PowerOption] = []) {
         self.number = number
         self.connected = connected
         self.powerConnected = powerConnected
         self.macGivesPower = macGivesPower
         self.macIsHost = macIsHost
         self.hasContract = hasContract
+        self.offers = offers
+    }
+
+    /// False when the device said that it cannot swap. A USB Power Delivery device that gives power says so in its
+    /// first power option, and must refuse a swap. Nil when the app does not know. A 20 W power bank on an
+    /// i5-1038NG7 said that it cannot swap.
+    public var canSwap: Bool? {
+        guard !macGivesPower, let first = offers.first, first.kind == .fixed else { return nil }
+        return first.dualRole
     }
 
     /// One line of `tg-helper ports`.
     public var line: String {
         "port \(number) connected=\(connected ? 1 : 0) power=\(powerConnected ? 1 : 0) "
-            + "gives=\(macGivesPower ? 1 : 0) host=\(macIsHost ? 1 : 0) contract=\(hasContract ? 1 : 0)"
+            + "gives=\(macGivesPower ? 1 : 0) host=\(macIsHost ? 1 : 0) contract=\(hasContract ? 1 : 0) "
+            + "offers=" + offers.map { String(format: "%08X", $0.raw) }.joined(separator: ",")
+    }
+}
+
+/// One power option of a USB Power Delivery device (a power data object). The layout is in the USB Power
+/// Delivery specification, section 6.4.1.
+public struct PowerOption: Equatable, Sendable {
+    public enum Kind: Equatable, Sendable { case fixed, battery, variable, programmable }
+    public let raw: UInt32
+
+    public init(raw: UInt32) { self.raw = raw }
+
+    public var kind: Kind {
+        switch raw >> 30 {
+        case 0: .fixed
+        case 1: .battery
+        case 2: .variable
+        default: .programmable
+        }
+    }
+
+    /// Only in the first option: the device can swap between giving and taking power.
+    public var dualRole: Bool { kind == .fixed && raw >> 29 & 1 == 1 }
+
+    /// For example "9 V 2.22 A" or "3.3 to 11 V 2 A".
+    public var text: String {
+        func v(_ x: Double) -> String { x == x.rounded() ? String(format: "%.0f", x) : String(format: "%.1f", x) }
+        func a(_ x: Double) -> String {
+            x == x.rounded() ? String(format: "%.0f", x) : String(format: "%.2f", x).replacingOccurrences(of: "0$", with: "", options: .regularExpression)
+        }
+        switch kind {
+        case .fixed:
+            return "\(v(Double(raw >> 10 & 0x3FF) * 0.05)) V \(a(Double(raw & 0x3FF) * 0.01)) A"
+        case .variable:
+            return "\(v(Double(raw >> 10 & 0x3FF) * 0.05)) to \(v(Double(raw >> 20 & 0x3FF) * 0.05)) V \(a(Double(raw & 0x3FF) * 0.01)) A"
+        case .battery:
+            return "\(v(Double(raw >> 10 & 0x3FF) * 0.05)) to \(v(Double(raw >> 20 & 0x3FF) * 0.05)) V \(v(Double(raw & 0x3FF) * 0.25)) W"
+        case .programmable:
+            return "\(v(Double(raw >> 8 & 0xFF) * 0.1)) to \(v(Double(raw >> 17 & 0xFF) * 0.1)) V \(a(Double(raw & 0x7F) * 0.05)) A"
+        }
     }
 }
 
@@ -47,9 +98,11 @@ public enum UsbPorts {
             // Connection 6 and 7 mean a device. 4 is a cable with no device on the other end.
             var s = PortStatus()
             guard port_chip_status(Int32(i), &s) == 0 else { return nil }
+            let pdos = withUnsafeBytes(of: s.sourcePdos) { Array($0.bindMemory(to: UInt32.self)) }
             return UsbPort(number: Int(i) + 1, connected: s.plugPresent && s.connection >= 6,
                            powerConnected: s.powerConnected, macGivesPower: s.macIsSource, macIsHost: s.macIsHost,
-                           hasContract: s.typeCCurrent == 3)
+                           hasContract: s.typeCCurrent == 3,
+                           offers: s.macIsSource ? [] : pdos.prefix(Int(s.sourcePdoCount)).map(PowerOption.init))
         }
     }
 
@@ -66,6 +119,7 @@ public enum UsbPorts {
             return .refused("Port \(number) has no device that agreed on power with USB Power Delivery.")
         }
         if port.macGivesPower == macGivesPower { return .done }
+        if port.canSwap == false { return .refused("The device on port \(number) says that it cannot swap.") }
         let code = port_chip_swap_power(Int32(number - 1), macGivesPower)
         guard code >= 0 else { return .refused("The port chip did not take the command.") }
         guard code == 0 else { return .refused("The device refused to change the direction (code \(code)).") }
@@ -82,16 +136,19 @@ public enum UsbPorts {
     public static func parse(_ output: String) -> [UsbPort] {
         output.split(separator: "\n").compactMap { line in
             let words = line.split(separator: " ")
-            guard words.count == 7, words[0] == "port", let number = Int(words[1]) else { return nil }
-            var flags: [String: Bool] = [:]
+            guard words.count >= 7, words[0] == "port", let number = Int(words[1]) else { return nil }
+            var values: [String: String] = [:]
             for w in words.dropFirst(2) {
-                let pair = w.split(separator: "=")
+                let pair = w.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false)
                 guard pair.count == 2 else { return nil }
-                flags[String(pair[0])] = pair[1] == "1"
+                values[String(pair[0])] = String(pair[1])
             }
-            guard let c = flags["connected"], let p = flags["power"], let g = flags["gives"], let h = flags["host"],
-                  let k = flags["contract"] else { return nil }
-            return UsbPort(number: number, connected: c, powerConnected: p, macGivesPower: g, macIsHost: h, hasContract: k)
+            func flag(_ key: String) -> Bool? { values[key].map { $0 == "1" } }
+            guard let c = flag("connected"), let p = flag("power"), let g = flag("gives"), let h = flag("host"),
+                  let k = flag("contract") else { return nil }
+            let offers = (values["offers"] ?? "").split(separator: ",").compactMap { UInt32($0, radix: 16) }
+            return UsbPort(number: number, connected: c, powerConnected: p, macGivesPower: g, macIsHost: h, hasContract: k,
+                           offers: offers.map(PowerOption.init))
         }
     }
 }

@@ -2,16 +2,40 @@ import XCTest
 @testable import ThermalGuardCore
 
 final class UsbPortsTests: XCTestCase {
+    /// The power options of a 20 W power bank on an i5-1038NG7, from register 0x30 of the port chip.
+    static let powerBank: [UInt32] = [0x0801_90F0, 0x0002_D0DE, 0x0003_C0A7, 0xC0DC_2128]
+
+    func testPowerBankOptions() {
+        let texts = Self.powerBank.map { PowerOption(raw: $0).text }
+        XCTAssertEqual(texts, ["5 V 2.4 A", "9 V 2.22 A", "12 V 1.67 A", "3.3 to 11 V 2 A"])
+        XCTAssertFalse(PowerOption(raw: Self.powerBank[0]).dualRole)
+    }
+
+    func testCanSwap() {
+        func port(gives: Bool, first: UInt32?) -> UsbPort {
+            UsbPort(number: 1, connected: true, powerConnected: true, macGivesPower: gives, macIsHost: false,
+                    hasContract: true, offers: first.map { [PowerOption(raw: $0)] } ?? [])
+        }
+        XCTAssertEqual(port(gives: false, first: Self.powerBank[0]).canSwap, false)
+        // The same option with bit 29 set: a device that can swap.
+        XCTAssertEqual(port(gives: false, first: Self.powerBank[0] | 1 << 29).canSwap, true)
+        XCTAssertNil(port(gives: false, first: nil).canSwap)
+        XCTAssertNil(port(gives: true, first: nil).canSwap)
+    }
+
     func testLineRoundTrip() {
         let p = UsbPort(number: 4, connected: true, powerConnected: true, macGivesPower: false, macIsHost: false,
-                        hasContract: true)
-        XCTAssertEqual(p.line, "port 4 connected=1 power=1 gives=0 host=0 contract=1")
+                        hasContract: true, offers: Self.powerBank.map(PowerOption.init))
+        XCTAssertEqual(p.line, "port 4 connected=1 power=1 gives=0 host=0 contract=1 offers=080190F0,0002D0DE,0003C0A7,C0DC2128")
         XCTAssertEqual(UsbPorts.parse(p.line), [p])
+        let empty = UsbPort(number: 1, connected: false, powerConnected: false, macGivesPower: false, macIsHost: false,
+                            hasContract: false)
+        XCTAssertEqual(UsbPorts.parse(empty.line), [empty])
     }
 
     func testParseSkipsOtherLines() {
         let out = """
-        port 1 connected=0 power=0 gives=0 host=0 contract=0
+        port 1 connected=0 power=0 gives=0 host=0 contract=0 offers=
         something else
         port 2 connected=1 power=1 gives=1 host=1 contract=0
         port x connected=1 power=1 gives=1 host=1 contract=0
