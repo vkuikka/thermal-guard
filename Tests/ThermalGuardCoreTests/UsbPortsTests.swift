@@ -33,10 +33,21 @@ final class UsbPortsTests: XCTestCase {
         XCTAssertNil(port(gives: true, first: nil).canSwap)
     }
 
+    /// The power bank's contract from register 0x35: 12 V at 1.67 A, as `pmset -g ac` showed.
+    func testContractWatts() throws {
+        let p = UsbPort(number: 4, connected: true, powerConnected: true, macGivesPower: false, macIsHost: false,
+                        hasContract: true, contractRequest: 0x3782_9CA7, contractOption: 0x0003_C0A7)
+        XCTAssertEqual(try XCTUnwrap(p.contractWatts), 20.04, accuracy: 0.01)
+        XCTAssertEqual(UsbPorts.parse(p.line), [p])
+        let none = UsbPort(number: 1, connected: true, powerConnected: true, macGivesPower: true, macIsHost: true,
+                           hasContract: false)
+        XCTAssertNil(none.contractWatts)
+    }
+
     func testLineRoundTrip() {
         let p = UsbPort(number: 4, connected: true, powerConnected: true, macGivesPower: false, macIsHost: false,
                         hasContract: true, offers: Self.powerBank.map(PowerOption.init))
-        XCTAssertEqual(p.line, "port 4 connected=1 power=1 gives=0 host=0 contract=1 offers=080190F0,0002D0DE,0003C0A7,C0DC2128 takes=")
+        XCTAssertEqual(p.line, "port 4 connected=1 power=1 gives=0 host=0 contract=1 offers=080190F0,0002D0DE,0003C0A7,C0DC2128 takes= request=00000000 option=00000000")
         XCTAssertEqual(UsbPorts.parse(p.line), [p])
         let empty = UsbPort(number: 1, connected: false, powerConnected: false, macGivesPower: false, macIsHost: false,
                             hasContract: false)

@@ -18,6 +18,8 @@ typedef struct {
     uint32_t sourcePdos[7];
     uint8_t sinkPdoCount;   // the power options that the other device takes, when it takes power from the Mac
     uint32_t sinkPdos[7];
+    uint32_t contractRdo;   // the request that the sink sent, and the power option that it chose. 0 without a contract.
+    uint32_t contractPdo;
 } PortStatus;
 
 // The number of port chips, or a negative error. Opens them the first time.

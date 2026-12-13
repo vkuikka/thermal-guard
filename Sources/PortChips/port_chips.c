@@ -7,7 +7,7 @@
 // commands are from the TI TPS65982 host interface manual. ThunderboltPatcher (github.com/osy/ThunderboltPatcher) uses
 // the same plugin.
 
-enum { kMaxChips = 8, kRegData1 = 0x09, kRegStatus = 0x1A, kRegRxSourceCaps = 0x30, kRegRxSinkCaps = 0x31, kRegPowerStatus = 0x3F };
+enum { kMaxChips = 8, kRegData1 = 0x09, kRegStatus = 0x1A, kRegRxSourceCaps = 0x30, kRegRxSinkCaps = 0x31, kRegContract = 0x35, kRegPowerStatus = 0x3F };
 
 static AppleHPMLib **buses[kMaxChips / 2];
 static uint64_t chipAddress[kMaxChips];
@@ -75,6 +75,14 @@ int port_chip_status(int index, PortStatus *out) {
     out->typeCCurrent = (power[0] >> 2) & 3;
     out->sourcePdoCount = readCaps(index, kRegRxSourceCaps, out->sourcePdos);
     out->sinkPdoCount = readCaps(index, kRegRxSinkCaps, out->sinkPdos);
+    // 4 bytes of the request, then 4 bytes of the chosen option, low byte first. On an i5-1038NG7 with a 20 W power
+    // bank the request was 0x37829CA7, which the I/O Registry also shows as "PortControllerActiveContractRdo".
+    uint8_t contract[64] = {0};
+    out->contractRdo = out->contractPdo = 0;
+    if (readRegister(index, kRegContract, contract, sizeof contract) == 0) {
+        out->contractRdo = contract[0] | contract[1] << 8 | contract[2] << 16 | (uint32_t)contract[3] << 24;
+        out->contractPdo = contract[4] | contract[5] << 8 | contract[6] << 16 | (uint32_t)contract[7] << 24;
+    }
     return 0;
 }
 

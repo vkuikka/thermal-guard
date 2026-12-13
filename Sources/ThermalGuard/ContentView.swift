@@ -591,8 +591,11 @@ struct ContentView: View {
         if SMCReader.isAppleSilicon {
             text += "\nThe chip counts the energy of the CPU, GPU, memory and Neural Engine. The SMC gives the total power of the Mac. It does not count the power that charges the battery. \(PowerMeter.rest) is the total minus the parts above it."
         } else {
-            text += "\nThe SMC gives the power of the CPU and the total power of the Mac. The total does not count the power that charges the battery."
-            if PowerMeter.cpuIncludesGraphics { text += " The CPU power includes the graphics, which are on the same chip." }
+            if PowerMeter.cpuIncludesGraphics {
+                text += "\nThe SMC gives the power of the CPU and the total power of the Mac. The total does not count the power that charges the battery. The CPU power includes the graphics, which are on the same chip."
+            } else {
+                text += "\nThe chip counts its own energy and that of the graphics. The CPU is the chip without the graphics. The SMC gives the total power of the Mac. It does not count the power that charges the battery."
+            }
         }
         return text
     }
@@ -680,15 +683,20 @@ struct ContentView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    /// One port: which way the power goes, the swap button, and what the device offers.
+    /// One port: which way the power goes, how much, and whether it can change. The power options of the device are
+    /// in the info button.
     private func portRow(_ p: UsbPort) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 8) {
                 Image(systemName: p.powerConnected ? (p.macGivesPower ? "arrow.up.right" : "arrow.down.left") : "minus")
                     .foregroundStyle(.secondary).frame(width: 20)
                 Text("Port \(p.number): " + (!p.powerConnected ? "no power" : p.macGivesPower ? "Mac gives power" : "Mac takes power"))
                     .lineLimit(1)
+                if let details = portDetails(p) { InfoButton(text: details) }
                 Spacer(minLength: 8)
+                if let watts = portWatts(p) { Text(watts).monospacedDigit() }
+            }
+            Group {
                 if monitor.swappingPort == p.number {
                     ProgressView().controlSize(.small)
                 } else if p.hasContract, p.canSwap == true {
@@ -697,26 +705,34 @@ struct ContentView: View {
                     }
                     .controlSize(.small)
                     .disabled(monitor.swappingPort != nil)
-                }
-            }
-            Group {
-                if !p.offers.isEmpty {
-                    Text("Offers " + p.offers.map(\.text).joined(separator: ", "))
-                }
-                if !p.takes.isEmpty {
-                    Text("Takes " + p.takes.map(\.text).joined(separator: ", "))
-                }
-                if p.canSwap == false {
-                    Text("This device cannot change the direction.")
+                } else if p.canSwap == false {
+                    Text("The direction cannot change.").font(.callout).foregroundStyle(.secondary)
                 }
                 if let e = monitor.swapErrors[p.number] {
-                    Text(e).foregroundStyle(.red).textSelection(.enabled)
+                    Text(e).font(.callout).foregroundStyle(.red).textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
-            .font(.callout).foregroundStyle(.secondary)
-            .fixedSize(horizontal: false, vertical: true)
             .padding(.leading, 28)
         }
+    }
+
+    /// The power on a port. For the charger, the power that comes in. For a device that the Mac powers, the most
+    /// that their agreement allows: the Mac cannot measure what the device takes.
+    private func portWatts(_ p: UsbPort) -> String? {
+        if !p.macGivesPower, let w = monitor.charger?.inWatts, monitor.usbPorts?.filter({ $0.connected && !$0.macGivesPower }).count == 1 {
+            return formatWatts(w)
+        }
+        return p.contractWatts.map { "up to " + formatWatts($0) }
+    }
+
+    /// The power options of the device on a port, for its info button.
+    private func portDetails(_ p: UsbPort) -> String? {
+        var lines: [String] = []
+        if !p.offers.isEmpty { lines.append("The device offers: " + p.offers.map(\.text).joined(separator: ", ") + ".") }
+        if !p.takes.isEmpty { lines.append("The device takes: " + p.takes.map(\.text).joined(separator: ", ") + ".") }
+        if p.canSwap == false { lines.append("The device says that it cannot change the direction, so it must refuse every change.") }
+        return lines.isEmpty ? nil : lines.joined(separator: "\n")
     }
 
     private var portInfo: String {

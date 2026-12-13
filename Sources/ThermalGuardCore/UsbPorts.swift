@@ -3,8 +3,8 @@ import PortChips
 
 /// The version of the commands of the root helper. Raise it when the helper gets a new command, so the app asks to
 /// install the helper again. 2 added `ports` and `power`. 3 added the power options to `ports`, 4 the
-/// options that the device takes.
-public let helperVersion = 4
+/// options that the device takes, 5 the contract.
+public let helperVersion = 5
 
 /// The state of one USB-C port, from its chip. Reading the chips needs root, so the app gets this from the helper.
 public struct UsbPort: Equatable, Sendable {
@@ -24,9 +24,13 @@ public struct UsbPort: Equatable, Sendable {
     public let offers: [PowerOption]
     /// The power options that the other device takes while the Mac gives it power. Empty until the device sent them.
     public let takes: [PowerOption]
+    /// The request that the side that takes power sent, and the option that it chose. 0 without a contract.
+    public let contractRequest: UInt32
+    public let contractOption: UInt32
 
     public init(number: Int, connected: Bool, powerConnected: Bool, macGivesPower: Bool, macIsHost: Bool,
-                hasContract: Bool, offers: [PowerOption] = [], takes: [PowerOption] = []) {
+                hasContract: Bool, offers: [PowerOption] = [], takes: [PowerOption] = [],
+                contractRequest: UInt32 = 0, contractOption: UInt32 = 0) {
         self.number = number
         self.connected = connected
         self.powerConnected = powerConnected
@@ -35,6 +39,25 @@ public struct UsbPort: Equatable, Sendable {
         self.hasContract = hasContract
         self.offers = offers
         self.takes = takes
+        self.contractRequest = contractRequest
+        self.contractOption = contractOption
+    }
+
+    /// The most power that the contract allows, in watts: the voltage of the chosen option times the current of the
+    /// request. Nil without a contract, and for kinds of options that the app does not read.
+    public var contractWatts: Double? {
+        guard hasContract, contractRequest != 0, contractOption != 0 else { return nil }
+        let option = PowerOption(raw: contractOption)
+        switch option.kind {
+        case .fixed:
+            // Request bits 10 to 19: the current in 10 mA.
+            return Double(contractOption >> 10 & 0x3FF) * 0.05 * Double(contractRequest >> 10 & 0x3FF) * 0.01
+        case .programmable:
+            // Request bits 9 to 19: the voltage in 20 mV. Bits 0 to 6: the current in 50 mA.
+            return Double(contractRequest >> 9 & 0x7FF) * 0.02 * Double(contractRequest & 0x7F) * 0.05
+        default:
+            return nil
+        }
     }
 
     /// False when the device said that it cannot swap. A USB Power Delivery device says so in the first power
@@ -51,6 +74,7 @@ public struct UsbPort: Equatable, Sendable {
             + "gives=\(macGivesPower ? 1 : 0) host=\(macIsHost ? 1 : 0) contract=\(hasContract ? 1 : 0) "
             + "offers=" + offers.map { String(format: "%08X", $0.raw) }.joined(separator: ",")
             + " takes=" + takes.map { String(format: "%08X", $0.raw) }.joined(separator: ",")
+            + String(format: " request=%08X option=%08X", contractRequest, contractOption)
     }
 }
 
@@ -111,7 +135,8 @@ public enum UsbPorts {
                            powerConnected: s.powerConnected, macGivesPower: s.macIsSource, macIsHost: s.macIsHost,
                            hasContract: s.typeCCurrent == 3,
                            offers: s.macIsSource ? [] : pdos.prefix(Int(s.sourcePdoCount)).map(PowerOption.init),
-                           takes: s.macIsSource ? sinkPdos.prefix(Int(s.sinkPdoCount)).map(PowerOption.init) : [])
+                           takes: s.macIsSource ? sinkPdos.prefix(Int(s.sinkPdoCount)).map(PowerOption.init) : [],
+                           contractRequest: s.contractRdo, contractOption: s.contractPdo)
         }
     }
 
@@ -159,7 +184,9 @@ public enum UsbPorts {
                 (values[key] ?? "").split(separator: ",").compactMap { UInt32($0, radix: 16) }.map(PowerOption.init)
             }
             return UsbPort(number: number, connected: c, powerConnected: p, macGivesPower: g, macIsHost: h, hasContract: k,
-                           offers: options("offers"), takes: options("takes"))
+                           offers: options("offers"), takes: options("takes"),
+                           contractRequest: values["request"].flatMap { UInt32($0, radix: 16) } ?? 0,
+                           contractOption: values["option"].flatMap { UInt32($0, radix: 16) } ?? 0)
         }
     }
 }
