@@ -1,6 +1,10 @@
 import Foundation
 import PortChips
 
+/// The version of the commands of the root helper. Raise it when the helper gets a new command, so the app asks to
+/// install the helper again. 2 added `ports` and `power`.
+public let helperVersion = 2
+
 /// The state of one USB-C port, from its chip. Reading the chips needs root, so the app gets this from the helper.
 public struct UsbPort: Equatable, Sendable {
     /// From 1. The order of the chips in the I/O Registry, not the place of the port on the Mac.

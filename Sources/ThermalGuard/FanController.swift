@@ -69,13 +69,12 @@ final class FanController: ObservableObject {
         return (output, msg.trimmingCharacters(in: .whitespacesAndNewlines))
     }
 
-    /// True when the installed helper differs from the one in the app, for example after an update of the app that
-    /// added commands to the helper. Installing again replaces it.
+    /// True when the installed helper has older commands than the app, for example after an update that added
+    /// commands. Installing again replaces it.
     private func isOutdated() -> Bool {
-        guard helperInstalled, !Demo.isOn,
-              let bundled = Bundle.main.url(forResource: "tg-helper", withExtension: nil),
-              let new = try? Data(contentsOf: bundled) else { return false }
-        return (try? Data(contentsOf: URL(fileURLWithPath: Self.helperPath))) != new
+        guard helperInstalled, !Demo.isOn else { return false }
+        let r = Self.runHelper(["version"])
+        return r.error != nil || Int(r.output.trimmingCharacters(in: .whitespacesAndNewlines)) ?? 0 < helperVersion
     }
 
     func install() {

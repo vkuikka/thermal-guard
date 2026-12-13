@@ -141,7 +141,7 @@ When the lid closes and before the Mac sleeps, the app also sets the fans to Aut
 
 ## Fan helper
 
-macOS does not let normal apps change the fan speed. "Allow fan control" in Settings asks for the admin password once and installs a helper with admin rights. The helper can set the fans to Auto, set them to Max, set a speed for one fan, check that it works, read the USB-C port chips, and ask a port to change the power direction. It can do nothing else. The USB-C ports box on the Power tab uses the same helper. When the installed helper differs from the one in the app, the box shows "Update helper", which installs it again.
+macOS does not let normal apps change the fan speed. "Allow fan control" in Settings asks for the admin password once and installs a helper with admin rights. The helper can set the fans to Auto, set them to Max, set a speed for one fan, check that it works, read the USB-C port chips, and ask a port to change the power direction. It can do nothing else. The USB-C ports box on the Power tab uses the same helper. When the installed helper has an older version than the app (`tg-helper version`, `helperVersion` in `UsbPorts.swift`), the box shows "Update helper", which installs it again. The app does not compare the files, because each build gives a different file.
 
 - The helper is `/usr/local/libexec/thermal-guard-helper`.
 - The rule in `/etc/sudoers.d/thermal-guard` lets the app use the helper without a password.

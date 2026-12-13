@@ -3,6 +3,7 @@
 //
 // Usage:
 //   tg-helper check            exit 0 (used to test that sudo works)
+//   tg-helper version          prints `helperVersion`. Helpers from before the USB-C ports have no such command.
 //   tg-helper auto             all fans back to system control
 //   tg-helper set <fan> <rpm>  fixed speed, clamped to the fan's min and max
 //   tg-helper max              all fans to max speed
@@ -28,6 +29,8 @@ let fans = SMCReader.fans()
 switch args.first {
 case "check":
     exit(0)
+case "version":
+    print(helperVersion)
 case "auto":
     for f in fans {
         guard SMCReader.write(0, toKey: "F\(f.index)Md") else { fail("cannot set F\(f.index)Md (are you root?)") }
