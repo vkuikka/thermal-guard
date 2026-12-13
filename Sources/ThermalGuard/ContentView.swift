@@ -690,7 +690,8 @@ struct ContentView: View {
             HStack(spacing: 8) {
                 Image(systemName: p.powerConnected ? (p.macGivesPower ? "arrow.up.right" : "arrow.down.left") : "minus")
                     .foregroundStyle(.secondary).frame(width: 20)
-                Text("Port \(p.number): " + (!p.powerConnected ? "no power" : p.macGivesPower ? "Mac gives power" : "Mac takes power"))
+                Text("Port \(p.number): " + (!p.powerConnected ? "no power" : p.macGivesPower ? "Mac gives power"
+                                             : isUnusedCharger(p) ? "charger not in use" : "Mac takes power"))
                     .lineLimit(1)
                 if let details = portDetails(p) { InfoButton(text: details) }
                 Spacer(minLength: 8)
@@ -708,6 +709,10 @@ struct ContentView: View {
                 } else if p.canSwap == false {
                     Text("The direction cannot change.").font(.callout).foregroundStyle(.secondary)
                 }
+                if isUnusedCharger(p) {
+                    Text("The Mac takes power from one charger at a time, the one with the most power.")
+                        .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                }
                 if let e = monitor.swapErrors[p.number] {
                     Text(e).font(.callout).foregroundStyle(.red).textSelection(.enabled)
                         .fixedSize(horizontal: false, vertical: true)
@@ -720,10 +725,17 @@ struct ContentView: View {
     /// The power on a port. For the charger, the power that comes in. For a device that the Mac powers, the most
     /// that their agreement allows: the Mac cannot measure what the device takes.
     private func portWatts(_ p: UsbPort) -> String? {
-        if !p.macGivesPower, let w = monitor.charger?.inWatts, monitor.usbPorts?.filter({ $0.connected && !$0.macGivesPower }).count == 1 {
-            return formatWatts(w)
-        }
-        return p.contractWatts.map { "up to " + formatWatts($0) }
+        if isChargingPort(p), let w = monitor.charger?.inWatts { return formatWatts(w) }
+        return p.maxWatts.map { "up to " + formatWatts($0) }
+    }
+
+    private func isChargingPort(_ p: UsbPort) -> Bool {
+        UsbPorts.chargingPort(monitor.usbPorts ?? [], chargerWatts: monitor.charger?.ratedWatts) == p.number
+    }
+
+    /// A port that gives power to the Mac while another charger is in use.
+    private func isUnusedCharger(_ p: UsbPort) -> Bool {
+        p.powerConnected && !p.macGivesPower && monitor.charger != nil && !isChargingPort(p)
     }
 
     /// The power options of the device on a port, for its info button.

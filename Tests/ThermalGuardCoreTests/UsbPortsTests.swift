@@ -44,10 +44,25 @@ final class UsbPortsTests: XCTestCase {
         XCTAssertNil(none.contractWatts)
     }
 
+    /// A 20 W power bank on port 4 and a weaker charger without Power Delivery on port 2. macOS used the power bank.
+    func testChargingPort() {
+        let bank = UsbPort(number: 4, connected: true, powerConnected: true, macGivesPower: false, macIsHost: false,
+                           hasContract: true, contractRequest: 0x3782_9CA7, contractOption: 0x0003_C0A7, typeCCurrent: 3)
+        let weak = UsbPort(number: 2, connected: true, powerConnected: true, macGivesPower: false, macIsHost: false,
+                           hasContract: false, typeCCurrent: 1)
+        XCTAssertEqual(weak.maxWatts, 7.5)
+        XCTAssertEqual(UsbPorts.parse(weak.line), [weak])
+        XCTAssertEqual(UsbPorts.chargingPort([weak, bank], chargerWatts: 20), 4)
+        XCTAssertEqual(UsbPorts.chargingPort([weak, bank], chargerWatts: 7), 2)
+        XCTAssertEqual(UsbPorts.chargingPort([weak], chargerWatts: nil), 2)
+        XCTAssertNil(UsbPorts.chargingPort([weak, bank], chargerWatts: nil))
+        XCTAssertNil(UsbPorts.chargingPort([], chargerWatts: 20))
+    }
+
     func testLineRoundTrip() {
         let p = UsbPort(number: 4, connected: true, powerConnected: true, macGivesPower: false, macIsHost: false,
                         hasContract: true, offers: Self.powerBank.map(PowerOption.init))
-        XCTAssertEqual(p.line, "port 4 connected=1 power=1 gives=0 host=0 contract=1 offers=080190F0,0002D0DE,0003C0A7,C0DC2128 takes= request=00000000 option=00000000")
+        XCTAssertEqual(p.line, "port 4 connected=1 power=1 gives=0 host=0 contract=1 offers=080190F0,0002D0DE,0003C0A7,C0DC2128 takes= request=00000000 option=00000000 current=0")
         XCTAssertEqual(UsbPorts.parse(p.line), [p])
         let empty = UsbPort(number: 1, connected: false, powerConnected: false, macGivesPower: false, macIsHost: false,
                             hasContract: false)

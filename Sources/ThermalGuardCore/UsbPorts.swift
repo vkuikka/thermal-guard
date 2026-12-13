@@ -3,8 +3,8 @@ import PortChips
 
 /// The version of the commands of the root helper. Raise it when the helper gets a new command, so the app asks to
 /// install the helper again. 2 added `ports` and `power`. 3 added the power options to `ports`, 4 the
-/// options that the device takes, 5 the contract.
-public let helperVersion = 5
+/// options that the device takes, 5 the contract, 6 the USB-C current.
+public let helperVersion = 6
 
 /// The state of one USB-C port, from its chip. Reading the chips needs root, so the app gets this from the helper.
 public struct UsbPort: Equatable, Sendable {
@@ -24,13 +24,16 @@ public struct UsbPort: Equatable, Sendable {
     public let offers: [PowerOption]
     /// The power options that the other device takes while the Mac gives it power. Empty until the device sent them.
     public let takes: [PowerOption]
+    /// The current that the side that gives power allows without USB Power Delivery, at 5 V: 0 is the USB default,
+    /// 1 is 1.5 A, 2 is 3 A. 3 means a Power Delivery contract.
+    public let typeCCurrent: Int
     /// The request that the side that takes power sent, and the option that it chose. 0 without a contract.
     public let contractRequest: UInt32
     public let contractOption: UInt32
 
     public init(number: Int, connected: Bool, powerConnected: Bool, macGivesPower: Bool, macIsHost: Bool,
                 hasContract: Bool, offers: [PowerOption] = [], takes: [PowerOption] = [],
-                contractRequest: UInt32 = 0, contractOption: UInt32 = 0) {
+                contractRequest: UInt32 = 0, contractOption: UInt32 = 0, typeCCurrent: Int = 0) {
         self.number = number
         self.connected = connected
         self.powerConnected = powerConnected
@@ -41,6 +44,18 @@ public struct UsbPort: Equatable, Sendable {
         self.takes = takes
         self.contractRequest = contractRequest
         self.contractOption = contractOption
+        self.typeCCurrent = typeCCurrent
+    }
+
+    /// The most power on the port: from the contract, or else from the USB-C current at 5 V. Nil for the USB default
+    /// current, which depends on the USB version.
+    public var maxWatts: Double? {
+        if let w = contractWatts { return w }
+        switch typeCCurrent {
+        case 1: return 7.5
+        case 2: return 15
+        default: return nil
+        }
     }
 
     /// The most power that the contract allows, in watts: the voltage of the chosen option times the current of the
@@ -74,7 +89,7 @@ public struct UsbPort: Equatable, Sendable {
             + "gives=\(macGivesPower ? 1 : 0) host=\(macIsHost ? 1 : 0) contract=\(hasContract ? 1 : 0) "
             + "offers=" + offers.map { String(format: "%08X", $0.raw) }.joined(separator: ",")
             + " takes=" + takes.map { String(format: "%08X", $0.raw) }.joined(separator: ",")
-            + String(format: " request=%08X option=%08X", contractRequest, contractOption)
+            + String(format: " request=%08X option=%08X current=%d", contractRequest, contractOption, typeCCurrent)
     }
 }
 
@@ -136,8 +151,18 @@ public enum UsbPorts {
                            hasContract: s.typeCCurrent == 3,
                            offers: s.macIsSource ? [] : pdos.prefix(Int(s.sourcePdoCount)).map(PowerOption.init),
                            takes: s.macIsSource ? sinkPdos.prefix(Int(s.sinkPdoCount)).map(PowerOption.init) : [],
-                           contractRequest: s.contractRdo, contractOption: s.contractPdo)
+                           contractRequest: s.contractRdo, contractOption: s.contractPdo, typeCCurrent: Int(s.typeCCurrent))
         }
+    }
+
+    /// The port that charges the Mac. The Mac takes power from one charger at a time, the one with the most power,
+    /// and macOS tells its power (`chargerWatts`). With more ports that give power, the one whose most power is the
+    /// nearest to it. Nil when no port gives power to the Mac.
+    public static func chargingPort(_ ports: [UsbPort], chargerWatts: Int?) -> Int? {
+        let chargers = ports.filter { $0.connected && $0.powerConnected && !$0.macGivesPower }
+        if chargers.count <= 1 { return chargers.first?.number }
+        guard let target = chargerWatts.map(Double.init) else { return nil }
+        return chargers.min { abs(($0.maxWatts ?? 0) - target) < abs(($1.maxWatts ?? 0) - target) }?.number
     }
 
     public enum SwapResult: Equatable, Sendable {
@@ -186,7 +211,8 @@ public enum UsbPorts {
             return UsbPort(number: number, connected: c, powerConnected: p, macGivesPower: g, macIsHost: h, hasContract: k,
                            offers: options("offers"), takes: options("takes"),
                            contractRequest: values["request"].flatMap { UInt32($0, radix: 16) } ?? 0,
-                           contractOption: values["option"].flatMap { UInt32($0, radix: 16) } ?? 0)
+                           contractOption: values["option"].flatMap { UInt32($0, radix: 16) } ?? 0,
+                           typeCCurrent: values["current"].flatMap { Int($0) } ?? 0)
         }
     }
 }
