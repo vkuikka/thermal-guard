@@ -201,6 +201,11 @@ final class Monitor: ObservableObject {
     @Published private(set) var charger: ChargerReading?
     /// The USB-C ports, from the helper. Nil before the first reading and when the helper cannot read them.
     @Published private(set) var usbPorts: [UsbPort]?
+    /// The USB-C port number that macOS uses for each port chip, by chip number. It does not change, so the app reads
+    /// it once.
+    private(set) lazy var usbCNumbers: [Int: Int] = Demo.isOn ? [:] : UsbPorts.usbCNumbers()
+    /// The USB devices that are not built in, also those behind hubs.
+    @Published private(set) var usbDevices: [UsbDevice] = []
     /// The error of the last port reading.
     @Published private(set) var portError: String?
     /// Why the last swap on a port failed, by port number. Kept until the device is unplugged.
@@ -456,7 +461,7 @@ final class Monitor: ObservableObject {
         if showInDock { DockIcon.update(cpu: cpu, level: level) }
         tickCount += 1
         if tickCount % 2 == 0, visible, tab == .apps { refreshTopApps() }
-        if tickCount % 2 == 0, visible, tab == .power { refreshPorts() }
+        if tickCount % 2 == 0, visible, tab == .power { refreshPorts(); refreshUsbDevices() }
         if let first = chargerDisconnects.first, now.timeIntervalSince(first) >= Self.disconnectWindow {
             chargerDisconnects.removeAll { now.timeIntervalSince($0) >= Self.disconnectWindow }
         }
@@ -594,6 +599,15 @@ final class Monitor: ObservableObject {
         }
     }
 
+    /// Lists the USB devices from the I/O Registry on a background queue. It needs no helper.
+    func refreshUsbDevices() {
+        guard !Demo.isOn else { return }
+        DispatchQueue.global(qos: .userInitiated).async {
+            let devices = UsbDevices.read()
+            DispatchQueue.main.async { MainActor.assumeIsolated { if self.usbDevices != devices { self.usbDevices = devices } } }
+        }
+    }
+
     /// Asks the port to change the power direction. The Mac gives power to the device, or takes power from it.
     func setPower(port: Int, macGivesPower: Bool) {
         guard swappingPort == nil else { return }
@@ -638,7 +652,7 @@ final class Monitor: ObservableObject {
                 DispatchQueue.main.async { MainActor.assumeIsolated { if self.tab == .sensors { self.snapshot = s } } }
             }
         case .apps: refreshTopApps()
-        case .power: refreshPorts()
+        case .power: refreshPorts(); refreshUsbDevices()
         case .status, .settings: break
         }
     }

@@ -90,3 +90,18 @@ final class UsbPortsTests: XCTestCase {
         XCTAssertNil(UsbPorts.read())
     }
 }
+
+final class UsbCNumbersTests: XCTestCase {
+    /// The sockets of an i5-1038NG7: the first controller has sockets 2 and 1, the second 4 and 3.
+    func testChipNumbers() {
+        XCTAssertEqual(UsbPorts.chipNumbers([[2, 1], [4, 3]]), [1: 2, 2: 1, 3: 4, 4: 3])
+        // A controller with an unknown number of sockets is left out.
+        XCTAssertEqual(UsbPorts.chipNumbers([[2], [4, 3]]), [3: 4, 4: 3])
+    }
+
+    /// On a Mac with port chips, each chip gets a different USB-C port number.
+    func testThisMac() {
+        let map = UsbPorts.usbCNumbers()
+        XCTAssertEqual(Set(map.values).count, map.count)
+    }
+}

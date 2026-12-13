@@ -532,6 +532,14 @@ struct ContentView: View {
                     }
                 }
             }
+            if !unmatchedDevices.isEmpty {
+                GroupBox { usbDeviceRows.padding(4) } label: {
+                    HStack(spacing: 6) {
+                        Label("USB devices", systemImage: "externaldrive.connected.to.line.below")
+                        InfoButton(text: "The USB devices that are connected to the Mac, also through hubs and dongles. Hubs and the Mac's built-in devices are not listed. \"Part of the hub\" is a device that is built into the hub or dongle, such as its network adapter.\nThe power is what macOS set aside for the device at 5 V, as System Information shows it. The device can take less. A device without a value gets its power in another way, for example from the hub's own power.")
+                    }
+                }
+            }
             if monitor.power.isEmpty && monitor.battery == nil {
                 Text("This Mac gives no power readings.").foregroundStyle(.secondary)
             }
@@ -637,7 +645,10 @@ struct ContentView: View {
                 }
                 if let total = monitor.power.first(where: { $0.part == PowerMeter.total })?.watts,
                    let w = c.batteryWatts(total: total) {
-                    if w >= 0 {
+                    // Below 0.5 W the difference is in the noise of the two readings.
+                    if abs(w) < 0.5 {
+                        batteryRow("battery.100percent", "Battery", "Not charging")
+                    } else if w >= 0 {
                         batteryRow("battery.100percent.bolt", "To the battery", formatWatts(w))
                     } else {
                         batteryRow("battery.25percent", "From the battery", formatWatts(-w))
@@ -690,7 +701,7 @@ struct ContentView: View {
             HStack(spacing: 8) {
                 Image(systemName: p.powerConnected ? (p.macGivesPower ? "arrow.up.right" : "arrow.down.left") : "minus")
                     .foregroundStyle(.secondary).frame(width: 20)
-                Text("Port \(p.number): " + (!p.powerConnected ? "no power" : p.macGivesPower ? "Mac gives power"
+                Text("Port \(usbCNumber(p)): " + (!p.powerConnected ? "no power" : p.macGivesPower ? "Mac gives power"
                                              : isUnusedCharger(p) ? "charger not in use" : "Mac takes power"))
                     .lineLimit(1)
                 if let details = portDetails(p) { InfoButton(text: details) }
@@ -717,16 +728,62 @@ struct ContentView: View {
                     Text(e).font(.callout).foregroundStyle(.red).textSelection(.enabled)
                         .fixedSize(horizontal: false, vertical: true)
                 }
+                let list = devices(on: p)
+                if list.contains(where: \.behindHub) {
+                    Text("Hub with \(list.count) \(list.count == 1 ? "device" : "devices"):").font(.callout).foregroundStyle(.secondary)
+                }
+                ForEach(list) { d in deviceRow(d, showPower: d.behindHub) }
             }
             .padding(.leading, 28)
         }
+    }
+
+    /// The USB devices that are not listed under a port in the USB-C ports box: on a Mac without the box, or when
+    /// macOS does not tell the port.
+    private var unmatchedDevices: [UsbDevice] {
+        let shown = Set((monitor.usbPorts ?? []).filter(\.connected).map { usbCNumber($0) })
+        let hasBox = !SMCReader.isAppleSilicon && !Demo.isOn && fans.helperInstalled && !fans.helperOutdated
+        return monitor.usbDevices.filter { d in !hasBox || d.usbCPort.map { !shown.contains($0) } ?? true }
+    }
+
+    private var usbDeviceRows: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            ForEach(unmatchedDevices) { d in deviceRow(d) }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    /// One USB device: its name and the power that macOS set aside for it. `showPower` is false for a device directly
+    /// on a port, whose power the port row already shows.
+    private func deviceRow(_ d: UsbDevice, showPower: Bool = true) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: "cable.connector").foregroundStyle(.secondary).frame(width: 20)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(d.name).lineLimit(1)
+                if d.partOfHub { Text("Part of the hub").font(.callout).foregroundStyle(.secondary) }
+            }
+            Spacer(minLength: 8)
+            if showPower, let w = d.allocatedWatts { Text("up to " + formatWatts(w)).monospacedDigit() }
+        }
+    }
+
+    /// The number of a port as macOS numbers it, or the chip number when macOS does not tell it.
+    private func usbCNumber(_ p: UsbPort) -> Int { monitor.usbCNumbers[p.number] ?? p.number }
+
+    /// The USB devices on a port, also those behind a hub.
+    private func devices(on p: UsbPort) -> [UsbDevice] {
+        let n = usbCNumber(p)
+        return monitor.usbDevices.filter { $0.usbCPort == n }
     }
 
     /// The power on a port. For the charger, the power that comes in. For a device that the Mac powers, the most
     /// that their agreement allows: the Mac cannot measure what the device takes.
     private func portWatts(_ p: UsbPort) -> String? {
         if isChargingPort(p), let w = monitor.charger?.inWatts { return formatWatts(w) }
-        return p.maxWatts.map { "up to " + formatWatts($0) }
+        if let w = p.maxWatts { return "up to " + formatWatts(w) }
+        // Without a contract or a USB-C current, the power that macOS set aside for the devices on the port.
+        let set = devices(on: p).compactMap(\.allocatedWatts)
+        return set.isEmpty ? nil : "up to " + formatWatts(set.reduce(0, +))
     }
 
     private func isChargingPort(_ p: UsbPort) -> Bool {
@@ -751,7 +808,8 @@ struct ContentView: View {
         var text = "Which way the power goes on each USB-C port with a device, from the chip of the port."
         text += " The Mac and the device agree on the direction when the cable connects. The button asks the device to change it. The device can refuse. Unplugging the cable starts a new agreement."
         text += " The button is only shown for a device that said that it can change the direction. A device that takes power from the Mac says it in the options that it takes. Until it sent them, it has no button."
-        text += " The port numbers are the order of the chips in macOS, not marks on the Mac."
+        text += " The port numbers are the ones that macOS uses, as in System Information."
+        text += " Under a port are the USB devices on it, also behind a hub. For a device, the power is what macOS set aside for it at 5 V. The device can take less. For a hub, the Mac cannot tell what each device really takes: the port row shows the most that the hub may take."
         text += " While the Mac gives power, its battery drains faster."
         return text
     }

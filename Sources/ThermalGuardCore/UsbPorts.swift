@@ -155,6 +155,62 @@ public enum UsbPorts {
         }
     }
 
+    /// The USB-C port number that macOS uses for each port chip, by chip number. On an Intel Mac each Thunderbolt
+    /// controller has two USB-C sockets and two port chips. The controller's ports have a "Socket ID", and the
+    /// sockets come in the same order as the chips: on an i5-1038NG7 the first controller had sockets 2 and 1, and
+    /// the AirPods case on chip 1 was on USB port HS01, whose `UsbCPortNumber` is 2. Empty when the I/O Registry has
+    /// no sockets.
+    public static func usbCNumbers() -> [Int: Int] {
+        var it: io_iterator_t = 0
+        guard IOServiceGetMatchingServices(kIOMainPortDefault, IOServiceMatching("AppleHPM"), &it) == KERN_SUCCESS else { return [:] }
+        defer { IOObjectRelease(it) }
+        var sockets: [[Int]] = []
+        while case let s = IOIteratorNext(it), s != 0 {
+            defer { IOObjectRelease(s) }
+            sockets.append(socketsOfController(above: s))
+        }
+        return chipNumbers(sockets)
+    }
+
+    /// Chip numbers count from 1 over the controllers, two chips each, in the order of `port_chips_count`.
+    static func chipNumbers(_ socketsByController: [[Int]]) -> [Int: Int] {
+        var map: [Int: Int] = [:]
+        for (bus, sockets) in socketsByController.enumerated() where sockets.count == 2 {
+            for (address, socket) in sockets.enumerated() { map[bus * 2 + address + 1] = socket }
+        }
+        return map
+    }
+
+    /// The Thunderbolt switch above the port chips has the ports with "Socket ID". Returns the sockets in the order
+    /// of the port numbers, each socket once.
+    private static func socketsOfController(above service: io_service_t) -> [Int] {
+        var entry = service
+        IOObjectRetain(entry)
+        defer { IOObjectRelease(entry) }
+        for _ in 0..<4 {
+            var parent: io_registry_entry_t = 0
+            guard IORegistryEntryGetParentEntry(entry, kIOServicePlane, &parent) == KERN_SUCCESS else { return [] }
+            IOObjectRelease(entry)
+            entry = parent
+            guard IOObjectConformsTo(entry, "IOThunderboltSwitch") != 0 else { continue }
+            var children: io_iterator_t = 0
+            guard IORegistryEntryGetChildIterator(entry, kIOServicePlane, &children) == KERN_SUCCESS else { return [] }
+            defer { IOObjectRelease(children) }
+            var ports: [(number: Int, socket: Int)] = []
+            while case let c = IOIteratorNext(children), c != 0 {
+                defer { IOObjectRelease(c) }
+                func prop(_ key: String) -> Any? { IORegistryEntryCreateCFProperty(c, key as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue() }
+                guard let socket = (prop("Socket ID") as? String).flatMap({ Int($0) }),
+                      let number = (prop("Port Number") as? NSNumber)?.intValue else { continue }
+                ports.append((number, socket))
+            }
+            var seen: [Int] = []
+            for p in ports.sorted(by: { $0.number < $1.number }) where !seen.contains(p.socket) { seen.append(p.socket) }
+            return seen
+        }
+        return []
+    }
+
     /// The port that charges the Mac. The Mac takes power from one charger at a time, the one with the most power,
     /// and macOS tells its power (`chargerWatts`). With more ports that give power, the one whose most power is the
     /// nearest to it. Nil when no port gives power to the Mac.

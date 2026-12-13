@@ -96,6 +96,14 @@ The Charger box on the Power tab is shown on Macs with a battery. It has:
 
 macOS does not let apps choose the direction of the power on a USB-C port. The port chips and the other device agree on it when the cable connects. The USB-C ports box can ask for a change, see below.
 
+### USB devices
+
+The USB devices box on the Power tab lists the USB devices that are connected, also behind hubs and dongles. The app reads them from the I/O Registry (class `IOUSBHostDevice`) without root, every 4 s while the Power tab is open. It leaves out built-in devices (`USBPortType` 2: on a T2 Mac the camera, the keyboard, the Touch Bar) and hubs (`bDeviceClass` 9). `USBPortType` 1 is a device that is part of a hub or dongle, such as its network adapter, and the box says "Part of the hub". The power is `UsbPowerSinkAllocation` in mA at 5 V, which System Information shows as "Power Allocated": 2.5 W for an AirPods charging case and 1.44 W for the network adapter of a dongle. A USB stick on the same dongle had no value. macOS shows the devices of a dongle twice, once on its USB 2 hub and once on its USB 3 hub, but each device is only on one of them. `system_profiler SPUSBDataType` prints nothing on macOS 26; `SPUSBHostDataType` lists the devices.
+
+Each port of a USB controller has `UsbCPortNumber`, the number of its USB-C socket. The app walks up the I/O Registry from a device to that port, so it knows the socket of each device, also behind a hub. The USB-C ports box lists the devices under their port, and the USB devices box has only the devices that are not under a port: on Apple silicon, where there is no USB-C ports box, and when macOS does not give the socket. A port without a contract or USB-C current shows the power that macOS set aside for its devices. An AirPods case directly on a port got 5 W (1000 mA), and the port had no contract.
+
+The port chips have no socket number. Each Thunderbolt controller (`IOThunderboltSwitchType4`) has two port chips under its `AppleHPMIECS`, and its ports (`IOThunderboltPort`) have a "Socket ID". Sorted by port number, the sockets come in the same order as the chips: on an i5-1038NG7 the first controller had sockets 2 and 1, and the second 4 and 3. With the AirPods case on chip 1, the case was on USB port HS01, whose `UsbCPortNumber` is 2. So the app shows chip 1 as port 2. The other chips were not checked with a device. System Information lists the same sockets as "Receptacle".
+
 ### USB-C ports
 
 The USB-C ports box on the Power tab shows each port with a device, which way the power goes, how much, and a button that asks the device to change the direction. It is only on Intel Macs. For the port that charges the Mac the power is `PDTR`, the power that comes in. For a device that the Mac powers the Mac cannot measure the power, so the row shows the most that the contract allows ("up to"): the voltage of the chosen option times the current of the request, from register 0x35 (4 bytes of the request, then 4 bytes of the chosen option). The power options of the device are in the info button of the row. A device without a contract has the USB-C current instead (register 0x3F, bits 2 and 3: 1.5 A or 3 A at 5 V).
@@ -118,7 +126,7 @@ The helper sends a command only to a port with a device that has a Power Deliver
 
 The role at the moment the cable connects is a separate setting of the chip. A Mac that offered only to give power at that moment would make a dual-role device take power, without a swap. In TI's layout it is in register 0x28, byte 0, bits 0 and 1. Apple's register 0x28 is 64 bytes, not 8, and byte 0 is 0x03 on all ports, which means "port off" in TI's layout. So Apple's layout is different, and the app does not write it.
 
-The port numbers are the order of the chips in the I/O Registry. Which number is which port on the Mac was not checked.
+The box shows the ports with the numbers that macOS uses (see USB devices above). The helper's commands use the chip numbers.
 
 ## Alerts
 
