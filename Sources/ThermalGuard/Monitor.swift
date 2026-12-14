@@ -223,8 +223,16 @@ final class Monitor: ObservableObject {
             applyChargeLimit()
         }
     }
-    /// The charge limit in the SMC. Nil on a Mac without the key.
+    /// The charge limit in the SMC. Nil on a Mac without the key. It is in the chip's percent; see `batteryScale`.
     @Published private(set) var smcChargeLimit: Int?
+    /// The percent that macOS shows divided by the battery chip's percent, from the last reading where it was known.
+    /// The app shows macOS's percent and converts the charge limit with this ratio. Saved, because it is not known
+    /// while macOS shows 100%.
+    @Published private(set) var batteryScale: Double = UserDefaults.standard.object(forKey: "batteryScale") as? Double ?? 1
+    /// The charge limit in the percent that macOS shows.
+    var shownChargeLimit: Int? {
+        chargeLimit ?? smcChargeLimit.map { ChargeLimit.shown(smcValue: $0, scale: batteryScale) }
+    }
     @Published private(set) var chargeLimitError: String?
     private var lastLimitWrite: Date?
     /// The times when a charger disconnected in the last hour.
@@ -449,6 +457,10 @@ final class Monitor: ObservableObject {
         if let b = snapshot.battery {
             battery = b
             charger = snapshot.charger
+            if let scale = b.macOSScale, abs(scale - batteryScale) > 0.002 {
+                batteryScale = scale
+                UserDefaults.standard.set(scale, forKey: "batteryScale")
+            }
             let hold = !Demo.isOn && !b.onBattery && !b.charging ? ChargeHold.read() : nil
             if hold != chargeHold { chargeHold = hold }
             let limit = Demo.isOn ? nil : ChargeLimit.read()
@@ -647,10 +659,13 @@ final class Monitor: ObservableObject {
     }
 
     /// Writes the chosen charge limit when the SMC has another one, for example after a restart. At most once a
-    /// minute, so a failing write does not ask the helper on every reading.
+    /// minute, so a failing write does not ask the helper on every reading. A difference of 1 from a small change of
+    /// `batteryScale` is written only after the user chose a limit, so that the value does not change back and forth.
     func applyChargeLimit() {
-        guard let want = chargeLimit, let have = smcChargeLimit, want != have, fans.helperInstalled, !fans.helperOutdated
+        guard let chosen = chargeLimit, let have = smcChargeLimit, fans.helperInstalled, !fans.helperOutdated
         else { return }
+        let want = ChargeLimit.smcValue(forShown: chosen, scale: batteryScale)
+        guard want != have, lastLimitWrite == nil || abs(want - have) > 1 || have == 100 else { return }
         if let last = lastLimitWrite, Date().timeIntervalSince(last) < 60 { return }
         lastLimitWrite = Date()
         DispatchQueue.global(qos: .userInitiated).async {

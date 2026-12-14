@@ -616,7 +616,7 @@ struct ContentView: View {
             let state = b.onBattery ? (text: "", info: nil) : chargeState(b)
             let ready = fans.helperInstalled && !fans.helperOutdated
             BatteryBar(percent: b.percent, wattHours: b.wattHours, state: state.text, stateInfo: state.info,
-                       limit: monitor.chargeLimit ?? monitor.smcChargeLimit, canSetLimit: ready,
+                       limit: monitor.shownChargeLimit, canSetLimit: ready,
                        setLimit: { monitor.chargeLimit = $0 })
             if let e = monitor.chargeLimitError {
                 Text(e).font(.callout).foregroundStyle(.red).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
@@ -701,14 +701,16 @@ struct ContentView: View {
         case .giving(let w):
             return ("Battery gives \(formatWatts(w))", "The Mac uses more than the charger gives, so the battery gives the rest.")
         case .idle, nil:
+            // Checked before "charging": the battery's chip still says that it charges when the limit has stopped it.
+            // The SMC compares its limit with the chip's percent.
+            if let smc = monitor.smcChargeLimit, smc < 100, b.chipPercent >= smc - 1, let limit = monitor.shownChargeLimit {
+                return ("Held at \(limit)%", "The charge limit holds the battery at \(limit)%.")
+            }
             if b.charging { return ("Charging", nil) }
             if b.percent >= 100 { return ("Full", nil) }
             if let hold = monitor.chargeHold, b.percent >= hold.limitPercent - 1 {
                 return ("Held at \(hold.limitPercent)%",
                         hold.reasonText + " in macOS holds the battery at \(hold.limitPercent)%. It is a setting in System Settings, Battery.")
-            }
-            if let limit = monitor.smcChargeLimit, limit < 100, b.percent >= limit - 1 {
-                return ("Held at \(limit)%", "The charge limit holds the battery at \(limit)%.")
             }
             return ("Not charging", nil)
         }

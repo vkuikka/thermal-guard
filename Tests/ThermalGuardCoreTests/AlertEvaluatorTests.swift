@@ -173,7 +173,38 @@ final class BatteryTests: XCTestCase {
             "CurrentCapacity": 3743, "MaxCapacity": 3980, "Voltage": 11846,
         ], shown: (99, nil)))
         XCTAssertEqual(b.percent, 99)
+        XCTAssertEqual(b.chipPercent, 94)
         XCTAssertEqual(b.wattHours, 44.34, accuracy: 0.01)
+    }
+
+    /// The chip's percent is "StateOfCharge" when there is one. This Intel MacBook Pro with a charge limit of 80%:
+    /// macOS showed 95% and the SMC held the battery at the chip's 91%.
+    func testChipPercentIsTheStateOfCharge() throws {
+        let b = try XCTUnwrap(BatteryMeter.reading([
+            "CurrentCapacity": 3658, "MaxCapacity": 4049, "AppleRawCurrentCapacity": 3658, "AppleRawMaxCapacity": 4049,
+            "Voltage": 12365, "BatteryData": ["StateOfCharge": 91, "UISoc": 95],
+        ], shown: (95, nil)))
+        XCTAssertEqual(b.percent, 95)
+        XCTAssertEqual(b.chipPercent, 91)
+        XCTAssertEqual(try XCTUnwrap(b.macOSScale), 95.0 / 90.343, accuracy: 0.001)
+    }
+
+    /// No scale while macOS shows 100%: the chip's percent can then be anything from about 95% up.
+    func testNoScaleWhenFull() throws {
+        let b = try XCTUnwrap(BatteryMeter.reading([
+            "CurrentCapacity": 3900, "MaxCapacity": 4049, "Voltage": 12500,
+        ], shown: (100, nil)))
+        XCTAssertNil(b.macOSScale)
+    }
+
+    /// A limit of 80% as macOS shows it is 76% for the SMC on this Mac, and back.
+    func testChargeLimitInTheChipsPercent() {
+        let scale = 95.0 / 90.343
+        XCTAssertEqual(ChargeLimit.smcValue(forShown: 80, scale: scale), 76)
+        XCTAssertEqual(ChargeLimit.shown(smcValue: 76, scale: scale), 80)
+        XCTAssertEqual(ChargeLimit.smcValue(forShown: 100, scale: scale), 100)
+        XCTAssertEqual(ChargeLimit.shown(smcValue: 100, scale: scale), 100)
+        XCTAssertEqual(ChargeLimit.smcValue(forShown: 80, scale: 1), 80)
     }
 
     /// The time left is macOS's estimate, not the battery chip's average of about one minute. While macOS has no

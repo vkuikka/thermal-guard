@@ -5,7 +5,14 @@ import IOKit.ps
 /// The state of the battery, from the battery's own chip ("AppleSmartBattery" in the I/O Registry). Intel and Apple
 /// silicon Macs have it. A Mac without a battery has none.
 public struct BatteryReading: Equatable, Sendable {
+    /// The percent that macOS shows.
     public let percent: Int
+    /// The percent of the battery's own chip ("StateOfCharge"). The SMC's charge limit compares with this one. It is
+    /// lower than the percent that macOS shows: 91% when macOS showed 95%.
+    public let chipPercent: Int
+    /// The percent that macOS shows divided by the chip's percent from mAh, for example 95 / 90.3 = 1.05. Nil when
+    /// macOS shows 100% or below 10%, where the ratio is not exact, or when the values are missing.
+    public let macOSScale: Double?
     /// Energy left in the battery.
     public let wattHours: Double
     /// True while the power adapter is not connected.
@@ -14,8 +21,11 @@ public struct BatteryReading: Equatable, Sendable {
     /// macOS's own estimate of the time left on battery, in minutes. Nil while on the power adapter.
     public let macOSMinutesLeft: Int?
 
-    public init(percent: Int, wattHours: Double, onBattery: Bool, charging: Bool, macOSMinutesLeft: Int?) {
+    public init(percent: Int, chipPercent: Int? = nil, macOSScale: Double? = nil, wattHours: Double, onBattery: Bool,
+                charging: Bool, macOSMinutesLeft: Int?) {
         self.percent = percent
+        self.chipPercent = chipPercent ?? percent
+        self.macOSScale = macOSScale
         self.wattHours = wattHours
         self.onBattery = onBattery
         self.charging = charging
@@ -66,12 +76,19 @@ public enum BatteryMeter {
               let mV = int("Voltage"), mV > 0 else { return nil }
         let mAh = int("AppleRawCurrentCapacity") ?? (max > 100 ? current : nil)
         guard let mAh else { return nil }
-        let percent = shown?.percent ?? (max == 100 ? current : Int((Double(current) / Double(max) * 100).rounded()))
+        let rawMax = int("AppleRawMaxCapacity") ?? (max > 100 ? max : nil)
+        let exact = rawMax.flatMap { $0 > 0 ? Double(mAh) / Double($0) * 100 : nil }
+        let chipPercent = ((p["BatteryData"] as? [String: Any])?["StateOfCharge"] as? NSNumber)?.intValue
+            ?? (max == 100 ? current : exact.map { Int($0.rounded()) } ?? current)
+        let percent = shown?.percent ?? chipPercent
+        var scale: Double?
+        if let shown = shown?.percent, (10...99).contains(shown), let exact, exact >= 10 { scale = Double(shown) / exact }
         let onBattery = !((p["ExternalConnected"] as? Bool) ?? false)
         // 65535 means that the battery's chip has no estimate yet.
         let chipMinutes = int("AvgTimeToEmpty").flatMap { $0 > 0 && $0 < 65535 ? $0 : nil }
         let minutes = onBattery ? (shown.map { $0.minutesLeft } ?? chipMinutes) : nil
-        return BatteryReading(percent: Swift.min(100, Swift.max(0, percent)), wattHours: Double(mAh) * Double(mV) / 1e6,
+        return BatteryReading(percent: Swift.min(100, Swift.max(0, percent)),
+                              chipPercent: Swift.min(100, Swift.max(0, chipPercent)), macOSScale: scale, wattHours: Double(mAh) * Double(mV) / 1e6,
                               onBattery: onBattery, charging: (p["IsCharging"] as? Bool) ?? false, macOSMinutesLeft: minutes)
     }
 }
@@ -140,6 +157,17 @@ public enum ChargeLimit {
     }
 
     public static func clamp(_ percent: Int) -> Int { min(100, max(lowest, percent)) }
+
+    /// The SMC value for a limit in the percent that macOS shows. `scale` is `BatteryReading.macOSScale`: the SMC
+    /// compares the limit with the chip's percent, which is lower.
+    public static func smcValue(forShown limit: Int, scale: Double) -> Int {
+        limit >= 100 || scale <= 0 ? 100 : clamp(Int((Double(limit) / scale).rounded()))
+    }
+
+    /// The percent that macOS shows for an SMC value.
+    public static func shown(smcValue value: Int, scale: Double) -> Int {
+        value >= 100 ? 100 : min(100, Int((Double(value) * scale).rounded()))
+    }
 
     /// The limit at a point of the battery bar, as a fraction of its width: whole percents from 50% to 100%.
     public static func atFraction(_ fraction: Double) -> Int {
