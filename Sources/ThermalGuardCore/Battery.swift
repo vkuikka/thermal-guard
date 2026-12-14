@@ -169,8 +169,12 @@ public enum ChargeLimit {
         value >= 100 ? 100 : min(100, Int((Double(value) * scale).rounded()))
     }
 
-    /// The limit at a point of the battery bar, as a fraction of its width: whole percents from 50% to 100%.
-    public static func atFraction(_ fraction: Double) -> Int {
-        clamp(Int((fraction * 100).rounded()))
+    /// The limits that the user can choose: whole percents from 50% to 100%.
+    public static let choices = Array(lowest...100)
+
+    /// The limit at a point of the battery bar, as a fraction of its width: the choice nearest to that percent.
+    public static func atFraction(_ fraction: Double, choices: [Int] = choices) -> Int {
+        let percent = fraction * 100
+        return choices.min(by: { abs(Double($0) - percent) < abs(Double($1) - percent) }) ?? 100
     }
 }

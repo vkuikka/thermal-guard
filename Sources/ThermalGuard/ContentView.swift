@@ -590,7 +590,7 @@ struct ContentView: View {
                 GroupBox { batteryRows(battery).padding(4) } label: {
                     HStack(spacing: 6) {
                         Label("Battery", systemImage: "battery.75percent")
-                        InfoButton(text: batteryInfo(battery) + (monitor.smcChargeLimit == nil ? "" : "\n\n" + chargeLimitInfo),
+                        InfoButton(text: batteryInfo(battery) + (monitor.shownChargeLimit == nil ? "" : "\n\n" + chargeLimitInfo),
                                    button: monitor.smcChargeLimit == nil || (fans.helperInstalled && !fans.helperOutdated) ? nil
                                        : (fans.helperInstalled ? "Update helper" : "Allow charge limit", { fans.install() }))
                     }
@@ -691,10 +691,10 @@ struct ContentView: View {
     private func batteryRows(_ b: BatteryReading) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             let state = b.onBattery ? (text: "", info: nil) : chargeState(b)
-            let ready = fans.helperInstalled && !fans.helperOutdated
+            let ready = !monitor.chargeLimitNeedsHelper || (fans.helperInstalled && !fans.helperOutdated)
             BatteryBar(percent: b.percent, wattHours: b.wattHours, state: state.text, stateInfo: state.info,
-                       limit: monitor.shownChargeLimit, canSetLimit: ready,
-                       setLimit: { monitor.chargeLimit = $0 })
+                       limit: monitor.shownChargeLimit, limitChoices: monitor.chargeLimitChoices, canSetLimit: ready,
+                       setLimit: { monitor.setChargeLimit($0) })
             if let e = monitor.chargeLimitError {
                 Text(e).font(.callout).foregroundStyle(.red).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
             }
@@ -783,6 +783,9 @@ struct ContentView: View {
             if let smc = monitor.smcChargeLimit, smc < 100, b.chipPercent >= smc - 1, let limit = monitor.shownChargeLimit {
                 return ("Held at \(limit)%", "The charge limit holds the battery at \(limit)%.")
             }
+            if let m = monitor.macOSChargeLimit, m.limit < 100, b.percent >= m.limit - 1 {
+                return ("Held at \(m.limit)%", "The charge limit holds the battery at \(m.limit)%.")
+            }
             if b.charging { return ("Charging", nil) }
             if b.percent >= 100 { return ("Full", nil) }
             if let hold = monitor.chargeHold, b.percent >= hold.limitPercent - 1 {
@@ -794,6 +797,11 @@ struct ContentView: View {
     }
 
     private var chargeLimitInfo: String {
+        if let m = monitor.macOSChargeLimit {
+            let choices = m.choices.dropLast().map { "\($0)%" }.joined(separator: ", ")
+            return "Charge limit: drag on the bar to set where the battery stops charging: \(choices) or 100% (no limit). The line on the bar and its percent show the limit. The Mac then uses the charger only."
+                + " It is the charge limit of macOS, the same as in System Settings, Battery. macOS keeps it when the app quits."
+        }
         var text = "Charge limit: drag on the bar to set where the battery stops charging, from 50% to 100% (no limit). The line on the bar and its percent show the limit. The Mac then uses the charger only."
         text += " Optimized battery charging in macOS can still stop charging at a lower level. To use only this limit, turn it off in System Settings, Battery."
         text += " The limit is in the SMC, so it stays when the app quits. The app sets it again when the SMC loses it, for example after a restart."

@@ -2,8 +2,9 @@ import SwiftUI
 import ThermalGuardCore
 
 /// The battery in one view: the charge as a bar with the percent and the energy left, the state on the right, and the
-/// charge limit as a marker on the bar with its percent next to it. Dragging on the bar sets the limit in whole percents,
-/// from 50% to 100% (no limit, no marker). The limit is set when the drag ends.
+/// charge limit as a marker on the bar with its percent next to it. Dragging on the bar sets the limit to the nearest of
+/// `limitChoices`, for example whole percents from 50% to 100% (no limit, no marker). The limit is set when the drag
+/// ends.
 struct BatteryBar: View {
     let percent: Int
     let wattHours: Double
@@ -12,6 +13,8 @@ struct BatteryBar: View {
     let stateInfo: String?
     /// The charge limit, or nil on a Mac without one. 100 means no limit.
     let limit: Int?
+    /// The limits that the user can choose. 100 means no limit.
+    let limitChoices: [Int]
     /// False when the limit cannot be changed, for example without the helper.
     let canSetLimit: Bool
     let setLimit: (Int) -> Void
@@ -84,17 +87,17 @@ struct BatteryBar: View {
 
     private func drag(width: CGFloat) -> some Gesture {
         DragGesture(minimumDistance: 0)
-            .onChanged { v in dragLimit = Self.limit(at: v.location.x, width: width) }
+            .onChanged { v in dragLimit = limit(at: v.location.x, width: width) }
             .onEnded { v in
-                let value = Self.limit(at: v.location.x, width: width)
+                let value = limit(at: v.location.x, width: width)
                 dragLimit = nil
                 if value != limit { setLimit(value) }
             }
     }
 
-    /// The limit at a point on the bar, in whole percents from 50% to 100%.
-    static func limit(at x: CGFloat, width: CGFloat) -> Int {
-        width > 0 ? ChargeLimit.atFraction(Double(x / width)) : 100
+    /// The limit at a point on the bar: the nearest of `limitChoices`.
+    private func limit(at x: CGFloat, width: CGFloat) -> Int {
+        width > 0 ? ChargeLimit.atFraction(Double(x / width), choices: limitChoices) : 100
     }
 }
 

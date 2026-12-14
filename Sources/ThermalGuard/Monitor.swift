@@ -246,10 +246,18 @@ final class Monitor: ObservableObject {
     /// The app shows macOS's percent and converts the charge limit with this ratio. Saved, because it is not known
     /// while macOS shows 100%.
     @Published private(set) var batteryScale: Double = UserDefaults.standard.object(forKey: "batteryScale") as? Double ?? 1
+    /// The charge limit of macOS on Apple silicon, with the choices that macOS accepts. Nil on Intel and on macOS
+    /// before 26.4. macOS keeps it, so the app does not save it.
+    @Published private(set) var macOSChargeLimit: MacOSChargeLimit.State?
     /// The charge limit in the percent that macOS shows.
     var shownChargeLimit: Int? {
-        chargeLimit ?? smcChargeLimit.map { ChargeLimit.shown(smcValue: $0, scale: batteryScale) }
+        if let m = macOSChargeLimit { return m.limit }
+        return chargeLimit ?? smcChargeLimit.map { ChargeLimit.shown(smcValue: $0, scale: batteryScale) }
     }
+    /// The limits that the user can choose on the battery bar.
+    var chargeLimitChoices: [Int] { macOSChargeLimit?.choices ?? ChargeLimit.choices }
+    /// True when setting the limit needs the helper: on Intel, where the limit is in the SMC.
+    var chargeLimitNeedsHelper: Bool { macOSChargeLimit == nil }
     @Published private(set) var chargeLimitError: String?
     private var lastLimitWrite: Date?
     /// The times when a charger disconnected in the last hour.
@@ -485,9 +493,14 @@ final class Monitor: ObservableObject {
             }
             let hold = !Demo.isOn && !b.onBattery && !b.charging ? ChargeHold.read() : nil
             if hold != chargeHold { chargeHold = hold }
-            let limit = Demo.isOn ? nil : ChargeLimit.read()
-            if limit != smcChargeLimit { smcChargeLimit = limit }
-            applyChargeLimit()
+            if SMCReader.isAppleSilicon {
+                let m = Demo.isOn || isSettingMacOSLimit ? macOSChargeLimit : MacOSChargeLimit.read()
+                if m != macOSChargeLimit { macOSChargeLimit = m }
+            } else {
+                let limit = Demo.isOn ? nil : ChargeLimit.read()
+                if limit != smcChargeLimit { smcChargeLimit = limit }
+                applyChargeLimit()
+            }
         }
         if let total = snapshot.power.first(where: { $0.part == PowerMeter.total })?.watts {
             recentUse.append((now, total))
@@ -682,6 +695,25 @@ final class Monitor: ObservableObject {
             }
         }
     }
+
+    /// Sets the charge limit that the user chose on the battery bar: in macOS on Apple silicon, in the SMC on Intel.
+    func setChargeLimit(_ percent: Int) {
+        guard macOSChargeLimit != nil else { chargeLimit = percent; return }
+        isSettingMacOSLimit = true
+        DispatchQueue.global(qos: .userInitiated).async {
+            let error = MacOSChargeLimit.set(percent)
+            let now = MacOSChargeLimit.read()
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    self.isSettingMacOSLimit = false
+                    self.macOSChargeLimit = now
+                    self.chargeLimitError = error
+                }
+            }
+        }
+    }
+    /// True while the app sets the limit in macOS. The readings then do not show the old limit.
+    private var isSettingMacOSLimit = false
 
     /// Writes the chosen charge limit when the SMC has another one, for example after a restart. At most once a
     /// minute, so a failing write does not ask the helper on every reading. A difference of 1 from a small change of
