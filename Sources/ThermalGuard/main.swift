@@ -44,6 +44,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             DispatchQueue.main.asyncAfter(deadline: .now() + 5) { self.menuBarItem.show() }
             DispatchQueue.main.asyncAfter(deadline: .now() + 6) { self.monitor.tab = tab }
         }
+        if BannerTest.isOn { BannerTest.start(monitor: monitor, item: menuBarItem) }
         if a.contains("--bench-tabs") { DispatchQueue.main.asyncAfter(deadline: .now() + 4) { self.menuBarItem.benchTabs() } }
         // `ThermalGuard --test-alert` plays the warning alert 2 s after launch. Used to check the blink.
         if a.contains("--test-alert") {

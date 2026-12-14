@@ -606,3 +606,13 @@ final class SMCTests: XCTestCase {
         XCTAssertEqual(f, 3000)
     }
 }
+
+/// A reading with only the CPU sensor keeps the other sensors of the last full reading.
+final class SensorMergeTests: XCTestCase {
+    func testMergeKeepsTheOtherSensors() {
+        let old = [Sensor(key: "TC0P", name: "CPU", celsius: 50), Sensor(key: "TG0P", name: "GPU", celsius: 45)]
+        let merged = Snapshot.merge([Sensor(key: "TC0P", name: "CPU", celsius: 70)], into: old)
+        XCTAssertEqual(merged.map(\.celsius), [70, 45])
+        XCTAssertEqual(Snapshot.merge([Sensor(key: "TC0P", name: "CPU", celsius: 70)], into: []).map(\.key), ["TC0P"])
+    }
+}

@@ -30,6 +30,9 @@ final class MenuBarItem: NSObject, NSPopoverDelegate {
     private let logBlink = CommandLine.arguments.contains("--log")
 
     var isPopoverShown: Bool { popover.isShown }
+    func close() { popover.performClose(nil) }
+    /// The window of the popover while it is open. Used by `--test-banner`.
+    var popoverWindow: NSWindow? { popover.isShown ? popover.contentViewController?.view.window : nil }
 
     init(monitor: Monitor) {
         self.monitor = monitor

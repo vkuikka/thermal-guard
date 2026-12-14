@@ -292,6 +292,7 @@ Measure the tab switch times. For each switch it prints the time until the scree
 | `--test-lid` | Acts as if the lid closes 6 s after launch and opens 14 s after launch. With `--log`, the app prints both. |
 | `--all-sensors` | Opens the All Sensors window at launch. |
 | `--forget-neural-keys` | Deletes the saved Neural Engine keys and ignores the keys known from the chip name, so the Sensors tab shows the "Find sensor" button as on a chip that no table covers. |
+| `--test-banner <folder>` | Checks the alert banner at the top of the popover. Quit the installed app first. The test changes the simulated temperature and the macOS heat level, opens and closes the popover and switches tabs, with no sounds and no fan changes. At each step it saves a screen image to the folder and prints the heights of the window, the tab bar and the page. It needs Screen Recording permission for the terminal. `BANNER_TABS=Sensors,Power` limits the tabs. `BANNER_ONLY_CRITICAL=1` repeats only the popover that Critical opens. `BANNER_PLAIN_OPEN=1` opens each tab with and without the banner. A correct step has the page at y=0 with the height of its area, and the content is the tab bar plus the page. The test found that the Sensors page opened with only the CPU sensor for a moment: a reading with the popover closed has only that one. With the banner it made the popover too small for a moment and cut off the page. Now such a reading keeps the other sensors of the last full reading. |
 
 ## Screenshots
 

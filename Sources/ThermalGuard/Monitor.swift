@@ -163,8 +163,10 @@ final class Monitor: ObservableObject {
     private var screenLocked = false
     /// For `--test-lock`: the lock state that `isScreenLocked` gives, in place of the real one.
     private var simulatedLocked: Bool?
-    /// For testing alerts: `ThermalGuard --simulate-cpu 99`.
-    let simulatedCPU: Double? = {
+    /// For testing alerts: `ThermalGuard --simulate-cpu 99`. `--test-banner` changes it while the app is open.
+    /// For `--test-banner`: the macOS heat level for the alerts, in place of the real one.
+    var simulatedPressure: ThermalPressure?
+    var simulatedCPU: Double? = {
         let a = CommandLine.arguments
         guard let i = a.firstIndex(of: "--simulate-cpu"), i + 1 < a.count else { return nil }
         return Double(a[i + 1])
@@ -410,7 +412,11 @@ final class Monitor: ObservableObject {
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
                     self.isReading = false
-                    self.apply(s)
+                    // A reading while the popover is closed has only the CPU sensor. It updates that sensor in the last
+                    // full list. With the short list, the Sensors page opened at a smaller height and grew when all
+                    // sensors were read. When the alert banner appeared at the same time, the popover took the small
+                    // height for a moment and cut off the page.
+                    self.apply(all ? s : s.with(sensors: Snapshot.merge(s.sensors, into: self.snapshot.sensors)))
                     if let step, let temperatures, (self.stressStep ?? self.searchStep) == step {
                         let watts = s.power.first { $0.part == "Neural Engine" }?.watts
                         self.neuralFinder.add(temperatures, step: step, secondsIntoStep: secondsIntoStep, neuralWatts: watts)
@@ -488,9 +494,12 @@ final class Monitor: ObservableObject {
         while let first = history.first, now.timeIntervalSince(first.date) > Self.historyLength { history.removeFirst() }
 
         let old = level
-        level = evaluator.update(cpu: cpu, pressure: snapshot.pressure, now: now)
-        if level != old { alerter.levelChanged(from: old, to: level, cpu: cpu, pressure: snapshot.pressure) }
-        alerter.remindIfNeeded(level: level, cpu: cpu, pressure: snapshot.pressure)
+        level = evaluator.update(cpu: cpu, pressure: simulatedPressure ?? snapshot.pressure, now: now)
+        // `--test-banner` changes the level many times. It plays no sounds and does not change the fans.
+        if level != old, !BannerTest.isOn { alerter.levelChanged(from: old, to: level, cpu: cpu, pressure: snapshot.pressure) }
+        // Without the alert, the test still opens the popover at Critical, as the alert does.
+        if level != old, BannerTest.isOn, level == .critical { NSNotification.Name.criticalHeat.post() }
+        if !BannerTest.isOn { alerter.remindIfNeeded(level: level, cpu: cpu, pressure: snapshot.pressure) }
         if showInDock { DockIcon.update(cpu: cpu, level: level) }
         tickCount += 1
         if tickCount % 2 == 0, visible, tab == .apps { refreshTopApps() }
@@ -520,7 +529,7 @@ final class Monitor: ObservableObject {
         if fanMode == .curve, !forcedMax { followCurve() }
 
         // The fans stay at max until the alert ends, also when the level goes from Critical to Warning.
-        if let at = maxFansAt.level, level >= at, fans.helperInstalled, !forcedMax, fanMode != .max {
+        if let at = maxFansAt.level, level >= at, fans.helperInstalled, !BannerTest.isOn, !forcedMax, fanMode != .max {
             fans.max()
             forcedMax = true
             appSetManual = true

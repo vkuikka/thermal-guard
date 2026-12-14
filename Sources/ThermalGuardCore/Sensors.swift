@@ -81,6 +81,19 @@ public struct Snapshot: Equatable, Sendable {
     /// Speed limit that macOS sets, in percent. 100 means no limit.
     public let macOSSpeedLimit: Int?
 
+    /// `old` with the sensors of `new` in place of the ones with the same key. Sensors only in `new` are added at the end.
+    public static func merge(_ new: [Sensor], into old: [Sensor]) -> [Sensor] {
+        let byKey = Dictionary(new.map { ($0.key, $0) }, uniquingKeysWith: { a, _ in a })
+        let oldKeys = Set(old.map(\.key))
+        return old.map { byKey[$0.key] ?? $0 } + new.filter { !oldKeys.contains($0.key) }
+    }
+
+    /// The same reading with another list of sensors.
+    public func with(sensors: [Sensor]) -> Snapshot {
+        Snapshot(date: date, cpuCelsius: cpuCelsius, sensors: sensors, fans: fans, pressure: pressure, speed: speed, power: power,
+                 battery: battery, charger: charger, macOSSpeedLimit: macOSSpeedLimit)
+    }
+
     public init(date: Date, cpuCelsius: Double?, sensors: [Sensor], fans: [Fan], pressure: ThermalPressure,
                 speed: SpeedReading?, power: [PowerReading] = [], battery: BatteryReading? = nil, charger: ChargerReading? = nil,
                 macOSSpeedLimit: Int?) {
