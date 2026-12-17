@@ -16,9 +16,15 @@ if cliArgs.count >= 5, cliArgs[1] == "--write-icon" {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     let monitor = Monitor()
     var menuBarItem: MenuBarItem!
+    var dummies: [NSStatusItem] = []
     let termSource = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
 
     func applicationDidFinishLaunching(_ note: Notification) {
+        // `--test-hidden-item` fills the menu bar first, so macOS hides the item of the app. It opens the popover, then
+        // removes the other items and prints where the popover points.
+        if CommandLine.arguments.contains("--test-hidden-item") {
+            for i in 0..<25 { let d = NSStatusBar.system.statusItem(withLength: 60); d.button?.title = "dummy\(i)"; dummies.append(d) }
+        }
         menuBarItem = MenuBarItem(monitor: monitor)
         NotificationCenter.default.addObserver(forName: .criticalHeat, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.menuBarItem.show() }
@@ -45,6 +51,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             DispatchQueue.main.asyncAfter(deadline: .now() + 6) { self.monitor.tab = tab }
         }
         if BannerTest.isOn { BannerTest.start(monitor: monitor, item: menuBarItem) }
+        if a.contains("--test-hidden-item") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { self.menuBarItem.show() }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 4) {
+                self.menuBarItem.logFrames("hidden")
+                self.dummies.forEach { NSStatusBar.system.removeStatusItem($0) }
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 6) { self.menuBarItem.logFrames("item back"); exit(0) }
+        }
         if a.contains("--bench-tabs") { DispatchQueue.main.asyncAfter(deadline: .now() + 4) { self.menuBarItem.benchTabs() } }
         // `ThermalGuard --test-alert` plays the warning alert 2 s after launch. Used to check the blink.
         if a.contains("--test-alert") {

@@ -82,11 +82,58 @@ final class MenuBarItem: NSObject, NSPopoverDelegate {
         if popover.isShown { popover.performClose(nil) } else { show() }
     }
 
+    /// False while macOS hides the item, because the menus of the active app need the room. The window of the item is
+    /// then off the screen.
+    private var isItemOnScreen: Bool {
+        guard let w = item.button?.window, let screen = w.screen else { return false }
+        return w.occlusionState.contains(.visible) && screen.frame.contains(NSPoint(x: w.frame.midX, y: w.frame.midY))
+    }
+
+    /// A small empty window below the right part of the menu bar. While the item is hidden, the popover points at it.
+    /// Without it the popover pointed at the hidden item and was pushed to the left edge of the screen.
+    private lazy var anchor: NSWindow = {
+        let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1, height: 1), styleMask: .borderless, backing: .buffered, defer: true)
+        w.isOpaque = false
+        w.backgroundColor = .clear
+        w.ignoresMouseEvents = true
+        w.level = .statusBar
+        w.isReleasedWhenClosed = false
+        return w
+    }()
+    private var usesAnchor = false
+    private var itemObservers: [Any] = []
+
+    /// Points the popover at the item, or at `anchor` while the item is hidden.
+    private func place() {
+        if isItemOnScreen, let button = item.button {
+            popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+            if usesAnchor { anchor.orderOut(nil) }
+            usesAnchor = false
+        } else if let screen = NSScreen.main, let view = anchor.contentView {
+            let f = screen.visibleFrame
+            anchor.setFrameOrigin(NSPoint(x: f.maxX - MenuBarItem.popoverWidth / 2 - 12, y: f.maxY - 1))
+            anchor.orderFront(nil)
+            popover.show(relativeTo: view.bounds, of: view, preferredEdge: .minY)
+            usesAnchor = true
+        }
+    }
+
     func show() {
-        guard let button = item.button, !popover.isShown else { return }
+        guard item.button != nil, !popover.isShown else { return }
         content.willShow()
         if popover.contentViewController == nil { popover.contentViewController = content }
-        popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+        place()
+        // When the item comes back, for example after a switch to an app with fewer menus, the popover moves to it.
+        if itemObservers.isEmpty {
+            for name in [NSWindow.didChangeOcclusionStateNotification, NSWindow.didMoveNotification] {
+                itemObservers.append(NotificationCenter.default.addObserver(forName: name, object: item.button?.window, queue: .main) { [weak self] _ in
+                    MainActor.assumeIsolated {
+                        guard let self, self.popover.isShown, self.usesAnchor, self.isItemOnScreen else { return }
+                        self.place()
+                    }
+                })
+            }
+        }
         NSApp.activate()
         // .transient alone did not close the popover on clicks in other apps.
         clickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
@@ -96,6 +143,8 @@ final class MenuBarItem: NSObject, NSPopoverDelegate {
 
     func popoverDidClose(_ notification: Notification) {
         content.didClose()
+        if usesAnchor { anchor.orderOut(nil) }
+        usesAnchor = false
         if let clickMonitor { NSEvent.removeMonitor(clickMonitor) }
         clickMonitor = nil
     }
@@ -169,6 +218,14 @@ final class MenuBarItem: NSObject, NSPopoverDelegate {
             wait()
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 1) { step(0) }
+    }
+
+    /// Prints where the item and the popover are. Used by `--test-hidden-item`.
+    func logFrames(_ name: String) {
+        let b = item.button?.window?.frame ?? .zero
+        let p = popover.contentViewController?.view.window?.frame ?? .zero
+        print("\(name): item x \(Int(b.minX))...\(Int(b.maxX)) shown \(isItemOnScreen), popover x \(Int(p.minX))...\(Int(p.maxX)), arrow at item \(popover.positioningRect == item.button?.bounds && !usesAnchor)")
+        fflush(stdout)
     }
 
     @objc func setFanMode(_ sender: NSMenuItem) {

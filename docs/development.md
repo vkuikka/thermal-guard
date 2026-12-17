@@ -36,6 +36,10 @@ The Apps tab adds up all processes of an app. For example, Chrome and its helper
 
 Where the readings stop for more than 30 s, mostly while the Mac sleeps, the charts show stripes and a moon. The temperature line ends there, because there is no reading. The speed line is at 0 there, because the CPU is stopped while the Mac sleeps. Before, both lines went straight and smooth over the time without readings.
 
+### Hidden menu bar item
+
+The popover points at the menu bar item. macOS hides the leftmost menu bar items when the menus of the active app need the room. While the item is hidden, its window is off the screen. The popover then was at the left edge of the screen. Now the popover points at a small empty window below the right part of the menu bar. When macOS shows the item again, the popover moves to the item.
+
 ## CPU speed
 
 On Intel, the app measures the clock speed that one CPU core reaches. It uses a short loop that takes about 11 ms and needs no admin rights. A shorter loop reads too low, because an idle core needs time to reach full speed. One reading is noisy. The app shows the highest reading from the last 30 seconds.
@@ -295,6 +299,7 @@ Measure the tab switch times. For each switch it prints the time until the scree
 | `--simulate-from 10` | With `--simulate-cpu`: the simulated temperature starts 10 s after launch. With `--open-later Status`, the warning then starts while the popover is open. |
 | `--test-lock` | Acts as if the screen locks 6 s after launch and unlocks 14 s after launch. |
 | `--test-lid` | Acts as if the lid closes 6 s after launch and opens 14 s after launch. With `--log`, the app prints both. |
+| `--test-hidden-item` | Fills the menu bar with other items. macOS then hides the item of the app. The test opens the popover, removes the other items and prints where the item and the popover are. |
 | `--all-sensors` | Opens the All Sensors window at launch. |
 | `--forget-neural-keys` | Deletes the saved Neural Engine keys and ignores the keys known from the chip name, so the Sensors tab shows the "Find sensor" button as on a chip that no table covers. |
 | `--test-banner <folder>` | Checks the alert banner at the top of the popover. Quit the installed app first. The test changes the simulated temperature and the macOS heat level, opens and closes the popover and switches tabs, with no sounds and no fan changes. At each step it saves a screen image to the folder and prints the heights of the window, the tab bar and the page. It needs Screen Recording permission for the terminal. `BANNER_TABS=Sensors,Power` limits the tabs. `BANNER_ONLY_CRITICAL=1` repeats only the popover that Critical opens. `BANNER_PLAIN_OPEN=1` opens each tab with and without the banner. A correct step has the page at y=0 with the height of its area, and the content is the tab bar plus the page. The test found that the Sensors page opened with only the CPU sensor for a moment: a reading with the popover closed has only that one. With the banner it made the popover too small for a moment and cut off the page. Now such a reading keeps the other sensors of the last full reading. |
