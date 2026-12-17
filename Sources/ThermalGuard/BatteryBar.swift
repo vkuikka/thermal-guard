@@ -99,8 +99,8 @@ struct BatteryBar: View {
 }
 
 /// Diagonal lines, 6 points apart, that fill their frame. The lines go past the top and bottom edges so that their
-/// cut ends do not leave gaps there. The clip on the bar cuts them off.
-private struct Stripes: Shape {
+/// cut ends do not leave gaps there. The clip on the bar cuts them off. The charts use them for the time the Mac slept.
+struct Stripes: Shape {
     func path(in rect: CGRect) -> Path {
         var p = Path()
         let pad: CGFloat = 4

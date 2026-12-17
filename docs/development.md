@@ -32,6 +32,10 @@ While the popover is closed, the pages do not redraw: each page gets the changes
 
 The Apps tab adds up all processes of an app. For example, Chrome and its helpers count as one app. 100% means that all cores are fully busy. One `ps` reading takes about 200 ms. So the app updates the list only while the Apps tab is open (every 4 seconds). For Python, Node and similar programs, the list shows the script and its folder.
 
+### Sleep on the charts
+
+Where the readings stop for more than 30 s, mostly while the Mac sleeps, the charts show stripes and a moon. The temperature line ends there, because there is no reading. The speed line is at 0 there, because the CPU is stopped while the Mac sleeps. Before, both lines went straight and smooth over the time without readings.
+
 ## CPU speed
 
 On Intel, the app measures the clock speed that one CPU core reaches. It uses a short loop that takes about 11 ms and needs no admin rights. A shorter loop reads too low, because an idle core needs time to reach full speed. One reading is noisy. The app shows the highest reading from the last 30 seconds.
@@ -283,6 +287,7 @@ Measure the tab switch times. For each switch it prints the time until the scree
 | `--no-prebuild` | Does not make the pages after launch. |
 | `--preview-curve` | Shows the fan curve chart in every fan mode. |
 | `--demo` | Shows made-up readings, for screenshots. |
+| `--demo-sleep` | With `--demo`: the made-up readings have a sleep from 5 to 2 minutes ago. |
 | `--stress-test` | Starts the stress test 3 s after launch. With `--log`, the app prints the Neural Engine keys that the test found. |
 | `--test-sleep` | Acts as if the Mac goes to sleep 6 s after launch and wakes 14 s after launch. With `--log`, the app prints both. |
 | `--test-lost-wake` | Acts as if the Mac starts to sleep 6 s after launch and the lid opens 14 s after launch, with no wake notification. |

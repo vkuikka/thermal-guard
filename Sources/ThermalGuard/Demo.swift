@@ -9,7 +9,10 @@ enum Demo {
     nonisolated static let isOn = CommandLine.arguments.contains("--demo")
 
     /// The last 6 hours of readings, made when the app starts.
-    static let history: [Sample] = makeHistory(now: Date())
+    /// With `--demo-sleep` the Mac slept from 5 to 2 minutes ago, so the charts show the stripes for sleep.
+    static let history: [Sample] = makeHistory(now: Date()).filter { s in
+        !CommandLine.arguments.contains("--demo-sleep") || !(120...300).contains(-s.date.timeIntervalSinceNow)
+    }
     /// The CPU temperature now is the last reading of the history.
     static var cpu: Double { history.last?.cpu ?? 55 }
     /// CPU speed now, in percent of the top speed.

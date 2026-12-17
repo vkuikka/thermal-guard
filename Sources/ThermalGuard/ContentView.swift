@@ -303,15 +303,44 @@ struct ContentView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
+    /// Stripes and a moon over the times without readings, mostly while the Mac slept. They are behind the line.
+    private func sleepAreas(_ proxy: ChartProxy) -> some View {
+        let start = chartStart
+        let gaps = ChartLine.gaps(monitor.history.filter { $0.date >= start }.map(\.date))
+        return GeometryReader { g in
+            if let plotFrame = proxy.plotFrame {
+                let plot = g[plotFrame]
+                ForEach(gaps, id: \.lowerBound) { gap in
+                    if let a = proxy.position(forX: gap.lowerBound), let b = proxy.position(forX: gap.upperBound) {
+                        let width = max(0, b - a)
+                        ZStack(alignment: .top) {
+                            Stripes().stroke(Color.secondary.opacity(0.25), lineWidth: 1)
+                                .clipped()
+                            if width >= 16 {
+                                Image(systemName: "moon.zzz.fill").font(.system(size: 10))
+                                    .foregroundStyle(.secondary).padding(.top, 3)
+                            }
+                        }
+                        .frame(width: width, height: plot.height)
+                        .offset(x: plot.minX + a, y: plot.minY)
+                        .help("The Mac slept")
+                    }
+                }
+            }
+        }
+        .allowsHitTesting(false)
+    }
+
     /// The charts always show the whole range, also before the app has readings for all of it.
     private var chartStart: Date { Date().addingTimeInterval(-monitor.chartRange.seconds) }
 
-    /// Readings inside the chart range, reduced to at most 300 points so long ranges draw fast.
+    /// Readings inside the chart range as parts of a line, reduced to at most 300 points so long ranges draw fast.
     /// Temperature keeps the highest value per point and speed the lowest, so peaks and drops show.
-    private func chartPoints(_ value: (Sample) -> Double?, keep: Downsample.Keep) -> [(date: Date, value: Double)] {
+    private func chartParts(_ value: (Sample) -> Double?, kind: (Sample) -> Bool = { _ in false },
+                            gapValue: Double? = nil, keep: Downsample.Keep) -> [ChartLine.Part] {
         let start = chartStart
-        let points = monitor.history.filter { $0.date >= start }.compactMap { s in value(s).map { (s.date, $0) } }
-        return Downsample.series(points, buckets: 300, keep: keep)
+        let readings = monitor.history.filter { $0.date >= start }.map { ChartLine.Reading(date: $0.date, value: value($0), kind: kind($0)) }
+        return ChartLine.parts(readings, gapValue: gapValue, keep: keep)
     }
 
     /// A time label close to the right edge has no room and shows as "1...". Such a time gets only its line.
@@ -329,50 +358,32 @@ struct ContentView: View {
     /// The color of the CPU speed while only the efficiency cores run.
     static let efficiencyColor = Color.cyan
 
-    /// Parts of the speed line. A part ends where the line changes between the performance cores and the efficiency
-    /// cores, or where there is no reading. At a change both parts have the point, so the line has no gap there.
-    private var speedParts: [(id: Int, efficiency: Bool, points: [(date: Date, value: Double)])] {
-        let start = chartStart
-        var parts: [(id: Int, efficiency: Bool, points: [(date: Date, value: Double)])] = []
-        var open = false
-        for s in monitor.history where s.date >= start {
-            guard let v = s.speedPercent else { open = false; continue }
-            let point = (date: s.date, value: v)
-            if open, parts[parts.count - 1].efficiency == s.efficiencyOnly {
-                parts[parts.count - 1].points.append(point)
-            } else {
-                if open { parts[parts.count - 1].points.append(point) }
-                parts.append((parts.count, s.efficiencyOnly, [point]))
-                open = true
-            }
-        }
-        let total = max(1, parts.map(\.points.count).reduce(0, +))
-        return parts.map { p in
-            (p.id, p.efficiency, Downsample.series(p.points, buckets: max(2, 300 * p.points.count / total), keep: .min))
-        }
-    }
-
     private var speedChart: some View {
         Chart {
-            ForEach(speedParts, id: \.id) { part in
+            ForEach(chartParts({ $0.speedPercent }, kind: { $0.efficiencyOnly }, gapValue: 0, keep: .min), id: \.id) { part in
                 ForEach(part.points, id: \.date) { p in
                     LineMark(x: .value("Time", p.date), y: .value("%", p.value), series: .value("Part", part.id))
                         .interpolationMethod(.monotone)
-                        .foregroundStyle(part.efficiency ? Self.efficiencyColor : .green)
+                        .foregroundStyle(part.kind ? Self.efficiencyColor : .green)
                 }
             }
         }
         .chartYScale(domain: 0...100)
         .chartXScale(domain: chartStart...Date())
         .chartXAxis { timeAxis }
+        .chartBackground { sleepAreas($0) }
     }
 
     private var chart: some View {
         let s = monitor.settings
         return Chart {
-            ForEach(chartPoints({ $0.cpu }, keep: .max), id: \.date) { p in
-                LineMark(x: .value("Time", p.date), y: .value(unit.rawValue, unit.convert(p.value)))
-                    .interpolationMethod(.monotone)
+            ForEach(chartParts({ $0.cpu }, keep: .max), id: \.id) { part in
+                ForEach(part.points, id: \.date) { p in
+                    LineMark(x: .value("Time", p.date), y: .value(unit.rawValue, unit.convert(p.value)),
+                             series: .value("Part", part.id))
+                        .interpolationMethod(.monotone)
+                        .foregroundStyle(Color.accentColor)
+                }
             }
             RuleMark(y: .value("Warning", unit.convert(s.warningCelsius)))
                 .foregroundStyle(.yellow.opacity(0.7))
@@ -384,6 +395,7 @@ struct ContentView: View {
         .chartYScale(domain: unit.convert(30)...unit.convert(105))
         .chartXScale(domain: chartStart...Date())
         .chartXAxis { timeAxis }
+        .chartBackground { sleepAreas($0) }
     }
 
     /// Shows the sensors in groups. The CPU group shows the die and each core on Intel. On Apple silicon it shows the
