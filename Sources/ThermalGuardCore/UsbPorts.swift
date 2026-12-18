@@ -3,8 +3,11 @@ import PortChips
 
 /// The version of the commands of the root helper. Raise it when the helper gets a new command, so the app asks to
 /// install the helper again. 2 added `ports` and `power`. 3 added the power options to `ports`, 4 the
-/// options that the device takes, 5 the contract, 6 the USB-C current.
-public let helperVersion = 7
+/// options that the device takes, 5 the contract, 6 the USB-C current. 8 added `serve`.
+public let helperVersion = 8
+
+/// The first helper version with `serve`. With an older helper the app starts the helper for each fan write.
+public let helperServeVersion = 8
 
 /// The state of one USB-C port, from its chip. Reading the chips needs root, so the app gets this from the helper.
 public struct UsbPort: Equatable, Sendable {

@@ -1100,6 +1100,11 @@ struct ContentView: View {
                     Button("Allow fan control") { fans.install() }
                     InfoButton(text: "To change the fan speed, Thermal Guard needs your permission. macOS asks for your password once.")
                 }
+            } else if fans.helperOutdated {
+                HStack {
+                    Button("Update helper") { fans.install() }
+                    InfoButton(text: "The fan helper of this version uses less power. macOS asks for your password once.")
+                }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)

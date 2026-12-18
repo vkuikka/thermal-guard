@@ -7,6 +7,8 @@ final class FanController: ObservableObject {
     nonisolated static let helperPath = "/usr/local/libexec/thermal-guard-helper"
     /// The helper calls wait for sudo. They are made on this queue and not on the main thread.
     private nonisolated static let queue = DispatchQueue(label: "fan helper", qos: .userInitiated)
+    /// The helper kept open for the fan commands. Used only on `queue`.
+    private nonisolated static let session = HelperSession(executable: "/usr/bin/sudo", arguments: ["-n", helperPath, "serve"])
     static let sudoersPath = "/etc/sudoers.d/thermal-guard"
 
     @Published private(set) var helperInstalled = false
@@ -20,7 +22,10 @@ final class FanController: ObservableObject {
     func refreshInstalled() {
         if Demo.isOn { helperInstalled = true; return }
         helperInstalled = FileManager.default.fileExists(atPath: Self.helperPath) && Self.run(["check"]) == nil
-        helperOutdated = isOutdated()
+        let version = installedVersion()
+        helperOutdated = helperInstalled && version < helperVersion
+        let serves = helperInstalled && version >= helperServeVersion
+        Self.queue.async { Self.session.setOn(serves) }
     }
 
     func auto() { runLater(["auto"]) }
@@ -43,8 +48,16 @@ final class FanController: ObservableObject {
         }
     }
 
-    /// Returns an error message, or nil on success.
+    /// Returns an error message, or nil on success. Fan commands go to the open helper when the installed helper has
+    /// `serve`. Other commands, and fan commands with an older helper, start the helper once. Call it on `queue`.
     private nonisolated static func run(_ args: [String]) -> String? {
+        if ["auto", "max", "set"].contains(args.first ?? "") {
+            switch session.send(args) {
+            case .done: return nil
+            case .failed(let error): return error.isEmpty ? "Could not change the fan speed" : error
+            case .notSent: break
+            }
+        }
         let result = runHelper(args)
         guard let error = result.error else { return nil }
         return error.isEmpty ? "Could not change the fan speed" : error
@@ -71,12 +84,12 @@ final class FanController: ObservableObject {
         return (output, msg.trimmingCharacters(in: .whitespacesAndNewlines))
     }
 
-    /// True when the installed helper has older commands than the app, for example after an update that added
-    /// commands. Installing again replaces it.
-    private func isOutdated() -> Bool {
-        guard helperInstalled, !Demo.isOn else { return false }
+    /// The command version of the installed helper. 0 for a helper from before the `version` command, or when it
+    /// does not run. After an update that added commands, installing again replaces the helper.
+    private func installedVersion() -> Int {
+        guard helperInstalled, !Demo.isOn else { return 0 }
         let r = Self.runHelper(["version"])
-        return r.error != nil || Int(r.output.trimmingCharacters(in: .whitespacesAndNewlines)) ?? 0 < helperVersion
+        return r.error != nil ? 0 : Int(r.output.trimmingCharacters(in: .whitespacesAndNewlines)) ?? 0
     }
 
     func install() {
