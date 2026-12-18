@@ -64,12 +64,14 @@ final class MenuBarItem: NSObject, NSPopoverDelegate {
         if logBlink, (item.button?.layer?.backgroundColor == nil) != (fill == nil) {
             print(String(format: "%.3f background %@", Date().timeIntervalSince1970, fill == nil ? "off" : "on")); fflush(stdout)
         }
-        item.button?.layer?.backgroundColor = fill?.cgColor
+        // The item is drawn again only when it changes. Setting the same title on each reading drew it every 2 s.
+        if item.button?.layer?.backgroundColor != fill?.cgColor { item.button?.layer?.backgroundColor = fill?.cgColor }
         let weight: NSFont.Weight = monitor.level == .normal ? .regular : .bold
-        item.button?.attributedTitle = NSAttributedString(string: formatTemp(monitor.cpu), attributes: [
+        let title = NSAttributedString(string: formatTemp(monitor.cpu), attributes: [
             .font: NSFont.monospacedDigitSystemFont(ofSize: NSFont.systemFontSize, weight: weight),
             .foregroundColor: text,
         ])
+        if item.button?.attributedTitle != title { item.button?.attributedTitle = title }
     }
 
     @objc func toggle() {

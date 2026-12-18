@@ -37,7 +37,9 @@ final class FanController: ObservableObject {
         if Demo.isOn { return }
         Self.queue.async {
             let error = Self.run(args)
-            DispatchQueue.main.async { MainActor.assumeIsolated { self.lastError = error } }
+            // In Curve mode this runs on almost every reading. Setting the same value again would still send a change, and
+            // every page of the popover, also the hidden ones, would draw again. This cost about 3.5% of one core.
+            DispatchQueue.main.async { MainActor.assumeIsolated { if self.lastError != error { self.lastError = error } } }
         }
     }
 
