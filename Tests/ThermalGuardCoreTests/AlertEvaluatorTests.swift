@@ -515,6 +515,8 @@ final class ProcessListTests: XCTestCase {
         XCTAssertEqual(apps[0].percent, 8, accuracy: 0.001)       // (40 + 24) / 8 cores
         XCTAssertEqual(apps[0].appPath, "/Applications/Google Chrome.app")
         XCTAssertNil(apps[1].appPath)
+        XCTAssertEqual(apps[0].path, "/Applications/Google Chrome.app")
+        XCTAssertEqual(apps[1].path, "/System/Library/PrivateFrameworks/SkyLight.framework/Resources/WindowServer")
     }
 
     func testScriptName() {

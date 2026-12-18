@@ -91,7 +91,8 @@ final class MenuBarItem: NSObject, NSPopoverDelegate {
         return w.occlusionState.contains(.visible) && screen.frame.contains(NSPoint(x: w.frame.midX, y: w.frame.midY))
     }
 
-    /// A small empty window below the right part of the menu bar. While the item is hidden, the popover points at it.
+    /// This is a small empty window below the right part of the menu bar. While the item is hidden, the popover points
+    /// at it.
     /// Without it the popover pointed at the hidden item and was pushed to the left edge of the screen.
     private lazy var anchor: NSWindow = {
         let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1, height: 1), styleMask: .borderless, backing: .buffered, defer: true)
@@ -125,7 +126,7 @@ final class MenuBarItem: NSObject, NSPopoverDelegate {
         content.willShow()
         if popover.contentViewController == nil { popover.contentViewController = content }
         place()
-        // When the item comes back, for example after a switch to an app with fewer menus, the popover moves to it.
+        // When macOS shows the item again, for example after a switch to an app with fewer menus, the popover moves to it.
         if itemObservers.isEmpty {
             for name in [NSWindow.didChangeOcclusionStateNotification, NSWindow.didMoveNotification] {
                 itemObservers.append(NotificationCenter.default.addObserver(forName: name, object: item.button?.window, queue: .main) { [weak self] _ in
@@ -145,6 +146,7 @@ final class MenuBarItem: NSObject, NSPopoverDelegate {
 
     func popoverDidClose(_ notification: Notification) {
         content.didClose()
+        monitor.popoverClosed()
         if usesAnchor { anchor.orderOut(nil) }
         usesAnchor = false
         if let clickMonitor { NSEvent.removeMonitor(clickMonitor) }

@@ -20,7 +20,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let termSource = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
 
     func applicationDidFinishLaunching(_ note: Notification) {
-        // `--test-hidden-item` fills the menu bar first, so macOS hides the item of the app. It opens the popover, then
+        // `--test-hidden-item` fills the menu bar first. macOS then hides the item of the app. The test opens the popover,
         // removes the other items and prints where the popover points.
         if CommandLine.arguments.contains("--test-hidden-item") {
             for i in 0..<25 { let d = NSStatusBar.system.statusItem(withLength: 60); d.button?.title = "dummy\(i)"; dummies.append(d) }
@@ -58,6 +58,38 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 self.dummies.forEach { NSStatusBar.system.removeStatusItem($0) }
             }
             DispatchQueue.main.asyncAfter(deadline: .now() + 6) { self.menuBarItem.logFrames("item back"); exit(0) }
+        }
+        // `--ask-claude` asks Claude about the top app on the Apps page and keeps the app open. Used for screenshots.
+        // `--ask-claude-siri` asks about the Siri process and prints the time until the answer.
+        if a.contains("--ask-claude") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 4) {
+                guard a.contains("--ask-claude-siri") else { self.monitor.topApps.first.map { self.monitor.explain($0) }; return }
+                let start = Date()
+                self.monitor.explain(AppUsage(name: "assistantd", appPath: nil, percent: 0,
+                                              path: "/System/Library/PrivateFrameworks/AssistantServices.framework/assistantd"))
+                var printed: Set<String> = []
+                @MainActor func wait() {
+                    for e in self.monitor.explanations where (e.answer != nil || e.error != nil) && !printed.contains(e.name) {
+                        printed.insert(e.name)
+                        print(String(format: "%@ answered after %.1f s", e.name, -start.timeIntervalSinceNow))
+                    }
+                    if self.monitor.explanations.contains(where: { $0.answer == nil && $0.error == nil }) {
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { MainActor.assumeIsolated { wait() } }
+                    } else { fflush(stdout) }
+                }
+                wait()
+            }
+            // `--ask-claude-close` then closes the popover 16 s after launch and prints the number of answers before and after.
+            if a.contains("--ask-claude-close") {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 16) {
+                    let before = self.monitor.explanations.filter { $0.answer != nil }.count
+                    self.menuBarItem.close()
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
+                        print("answers before close \(before), after close \(self.monitor.explanations.count)")
+                        fflush(stdout); exit(0)
+                    }
+                }
+            }
         }
         if a.contains("--bench-tabs") { DispatchQueue.main.asyncAfter(deadline: .now() + 4) { self.menuBarItem.benchTabs() } }
         // `ThermalGuard --test-alert` plays the warning alert 2 s after launch. Used to check the blink.

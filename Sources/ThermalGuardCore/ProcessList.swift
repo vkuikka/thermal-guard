@@ -7,12 +7,15 @@ public struct AppUsage: Identifiable, Equatable, Sendable {
     public let appPath: String?
     /// Share of the whole CPU in percent. 100 means that every core is fully busy.
     public let percent: Double
+    /// This is the path of the program of the busiest process. For an app, this is the path of the .app bundle.
+    public let path: String
     public var id: String { appPath ?? name }
 
-    public init(name: String, appPath: String?, percent: Double) {
+    public init(name: String, appPath: String?, percent: Double, path: String? = nil) {
         self.name = name
         self.appPath = appPath
         self.percent = percent
+        self.path = path ?? appPath ?? name
     }
 }
 
@@ -50,7 +53,7 @@ public enum ProcessList {
     /// `describe` returns what an interpreter process runs, for example "uvicorn (plottery_app)".
     public static func parse(_ text: String, cpuCount: Int, limit: Int,
                              describe: (Int32) -> String? = { _ in nil }) -> [AppUsage] {
-        var totals: [String: (name: String, appPath: String?, percent: Double)] = [:]
+        var totals: [String: (name: String, appPath: String?, percent: Double, path: String, top: Double)] = [:]
         for line in text.split(separator: "\n") {
             let fields = line.split(separator: " ", maxSplits: 2, omittingEmptySubsequences: true)
             guard fields.count == 3, let cpu = Double(fields[0]), cpu > 0, let pid = Int32(fields[1]) else { continue }
@@ -58,10 +61,11 @@ public enum ProcessList {
             var (name, appPath) = appName(forPath: path)
             if appPath == nil, interpreters.contains(name), let script = describe(pid) { name += ": " + script }
             let key = appPath ?? name
-            totals[key, default: (name, appPath, 0)].percent += cpu / Double(max(cpuCount, 1))
+            totals[key, default: (name, appPath, 0, path, 0)].percent += cpu / Double(max(cpuCount, 1))
+            if cpu > totals[key]!.top { totals[key]!.path = appPath ?? path; totals[key]!.top = cpu }
         }
         return totals.values
-            .map { AppUsage(name: $0.name, appPath: $0.appPath, percent: $0.percent) }
+            .map { AppUsage(name: $0.name, appPath: $0.appPath, percent: $0.percent, path: $0.path) }
             .filter { $0.percent >= 0.5 }  // shown as 0%
             .sorted { $0.percent > $1.percent }
             .prefix(limit)

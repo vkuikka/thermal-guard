@@ -34,6 +34,20 @@ While the popover is closed, the pages do not redraw: each page gets the changes
 
 The Apps tab adds up all processes of an app. For example, Chrome and its helpers count as one app. 100% means that all cores are fully busy. One `ps` reading takes about 200 ms. So the app updates the list only while the Apps tab is open (every 4 seconds). For Python, Node and similar programs, the list shows the script and its folder.
 
+### Questions to Claude
+
+At launch and after each wake, the app checks that Claude Code is installed and logged in. Without Claude Code, the check only looks for the `claude` file. With it, `claude auth status` takes about 0.3 s. The app checks at no other time. When the check passes, each row of the Apps tab has a question mark button. Without Claude Code, the Apps tab looks as before. The question mark button asks Claude what the app or process is. The app sends only the name and the program path.
+
+- The app looks for `claude` in `~/.local/bin`, `~/.claude/local`, `/opt/homebrew/bin` and `/usr/local/bin`. An app opened from the Finder does not get the PATH of the shell.
+- Each click runs one `claude -p`. A question takes about 3 to 3.5 s. A `claude` process that the app kept ready took about 2 s. That ready process used 117 MB and about 0.4% of one core while it waited. So the app starts `claude` only on a click.
+- The call turns off tools, MCP servers, slash commands, settings and the saved session. A short system prompt replaces the coding prompt of Claude Code. Without these, the start took about 4 s.
+- `--effort low` stops the long thinking before the answer. With thinking, the model took about 5 s.
+- Claude answers in lines with fixed labels: PURPOSE, OWNER, DISABLING and FIX. The app shows each part under its own label. `--json-schema` gave the same parts but took two model calls and about 2 s more.
+- The app saves the answers by program path. A second question about the same program is answered at once.
+- The answer for Thermal Guard is written in the app. It needs no Claude.
+- The answer is above the list. The list changes with each reading, and an answer below it moved while the user read it.
+- The popover shows only the newest answer. Two answers and the list made the popover taller than the screen. The answer stays after the app leaves the list, and it is removed when the popover closes.
+
 ### Sleep on the charts
 
 Where the readings stop for more than 30 s, mostly while the Mac sleeps, the charts show stripes and a moon. The temperature line ends there, because there is no reading. The speed line is at 0 there, because the CPU is stopped while the Mac sleeps. Before, both lines went straight and smooth over the time without readings.
@@ -301,6 +315,9 @@ Measure the tab switch times. For each switch it prints the time until the scree
 | `--simulate-from 10` | With `--simulate-cpu`: the simulated temperature starts 10 s after launch. With `--open-later Status`, the warning then starts while the popover is open. |
 | `--test-lock` | Acts as if the screen locks 6 s after launch and unlocks 14 s after launch. |
 | `--test-lid` | Acts as if the lid closes 6 s after launch and opens 14 s after launch. With `--log`, the app prints both. |
+| `--ask-claude` | Asks Claude about the top app 4 s after launch. Use it with `--tab Apps`. |
+| `--ask-claude-siri` | With `--ask-claude`: asks about the Siri process `assistantd` and prints the time until the answer. |
+| `--ask-claude-close` | With `--ask-claude`: closes the popover 16 s after launch and prints the number of answers before and after. |
 | `--test-hidden-item` | Fills the menu bar with other items. macOS then hides the item of the app. The test opens the popover, removes the other items and prints where the item and the popover are. |
 | `--all-sensors` | Opens the All Sensors window at launch. |
 | `--forget-neural-keys` | Deletes the saved Neural Engine keys and ignores the keys known from the chip name, so the Sensors tab shows the "Find sensor" button as on a chip that no table covers. |

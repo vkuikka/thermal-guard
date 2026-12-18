@@ -184,6 +184,9 @@ struct ContentView: View {
                         Text("Apps by CPU use").font(.headline)
                         InfoButton(text: "Activity Monitor shows 100% for each busy core. Here the numbers are divided by the number of cores, so all apps together add up to at most 100%.")
                     }
+                    // The answers are above the list. The list changes order and length with each `ps` reading, and
+                    // answers below it moved up and down while the user read them.
+                    if !monitor.explanations.isEmpty { explanationList }
                     appList
                 }
             case .settings:
@@ -297,10 +300,72 @@ struct ContentView: View {
                     }
                     .frame(width: 90, height: 6)
                     Text(formatPercent(app.percent)).monospacedDigit().frame(width: 40, alignment: .trailing)
+                    if monitor.claudePath != nil || Monitor.isThisApp(app) {
+                        Button { monitor.explain(app) } label: { Image(systemName: "questionmark.circle") }
+                            .buttonStyle(.borderless)
+                            .help("Ask Claude what \(app.name) is")
+                            .accessibilityLabel("Ask Claude what \(app.name) is")
+                    }
                 }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    /// Answers of Claude to "what is this app". They stay after the app leaves the list, until the popover closes.
+    private var explanationList: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            ForEach(monitor.explanations) { e in
+                GroupBox {
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack(alignment: .firstTextBaseline) {
+                            Text(e.name).font(.headline)
+                            Spacer(minLength: 8)
+                            Button { monitor.removeExplanation(e.id) } label: { Image(systemName: "xmark") }
+                                .buttonStyle(.borderless)
+                                .help("Remove")
+                        }
+                        if let a = e.answer {
+                            answerRow("Purpose", a.purpose)
+                            answerRow("Owner", a.owner)
+                            answerRow("Disabling", a.disabling)
+                            if !a.fixes.isEmpty {
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text("Fixes for high CPU use").font(.caption).foregroundStyle(.secondary)
+                                    ForEach(Array(a.fixes.enumerated()), id: \.offset) { i, step in
+                                        HStack(alignment: .firstTextBaseline, spacing: 6) {
+                                            Text("\(i + 1).").monospacedDigit().foregroundStyle(.secondary)
+                                            Text(step).fixedSize(horizontal: false, vertical: true)
+                                        }
+                                    }
+                                }
+                            }
+                        } else if let error = e.error {
+                            Text(error).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+                        } else {
+                            HStack(spacing: 6) {
+                                ProgressView().controlSize(.small)
+                                Text("Asking Claude").foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(4)
+                }
+            }
+        }
+        .padding(.bottom, 6)
+    }
+
+    /// One part of an answer of Claude: a small label above the text. An empty part is not shown.
+    @ViewBuilder private func answerRow(_ label: String, _ text: String) -> some View {
+        if !text.isEmpty {
+            VStack(alignment: .leading, spacing: 1) {
+                Text(label).font(.caption).foregroundStyle(.secondary)
+                Text(text).fixedSize(horizontal: false, vertical: true)
+            }
+        }
     }
 
     /// Stripes and a moon over the times without readings, mostly while the Mac slept. They are behind the line.

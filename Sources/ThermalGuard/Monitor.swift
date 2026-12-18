@@ -58,6 +58,15 @@ enum ChartRange: Int, CaseIterable, Identifiable {
     }
 }
 
+/// What Claude says an app or process is. `answer` and `error` are nil while Claude answers.
+struct Explanation: Identifiable {
+    let id = UUID()
+    let name: String
+    let path: String
+    var answer: ClaudeCLI.Answer?
+    var error: String?
+}
+
 struct Sample: Identifiable {
     let date: Date
     let cpu: Double
@@ -122,6 +131,12 @@ final class Monitor: ObservableObject {
     var onTick: (() -> Void)?
     /// Apps that use the most CPU. Updated only while someone looks at them, because `ps` is slow.
     @Published private(set) var topApps: [AppUsage] = []
+    /// Path of the `claude` command while Claude Code is installed and logged in. The Apps page then shows a button on
+    /// each row that asks Claude what the app is. The app checks at launch and after each wake, not at other times.
+    @Published private(set) var claudePath: String?
+    private var isCheckingClaude = false
+    /// The answer of Claude to "what is this app". There is at most one. It is removed when the popover closes.
+    @Published private(set) var explanations: [Explanation] = []
     /// Set by the app delegate. True while the popover is open.
     var isPopoverShown: () -> Bool = { false }
     private var tickCount = 0
@@ -340,6 +355,7 @@ final class Monitor: ObservableObject {
     }
 
     func start() {
+        checkClaude()
         // Without this, App Nap slows the app when the popover is closed. Alerts then come late
         // and the CPU speed reads too low.
         activity = ProcessInfo.processInfo.beginActivity(
@@ -705,6 +721,75 @@ final class Monitor: ObservableObject {
         }
     }
 
+    /// Checks in the background that Claude Code is installed and logged in. Without Claude Code this only looks for
+    /// the file. With it, `claude auth status` takes about 0.3 s.
+    func checkClaude() {
+        guard !isCheckingClaude, !Demo.isOn else { return }
+        isCheckingClaude = true
+        DispatchQueue.global(qos: .utility).async {
+            let path = ClaudeCLI.find().flatMap { ClaudeCLI.isLoggedIn(claude: $0) ? $0 : nil }
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    self.isCheckingClaude = false
+                    if self.claudePath != path { self.claudePath = path }
+                    if self.logReadings { print("claude check: \(path ?? "not installed or not logged in")"); fflush(stdout) }
+                }
+            }
+        }
+    }
+
+    /// Asks Claude what the app is. The app keeps the name and path. The answer then stays after the app leaves the list.
+    func explain(_ app: AppUsage) {
+        if let i = explanations.firstIndex(where: { $0.name == app.name }) {
+            let e = explanations.remove(at: i)
+            explanations.insert(e, at: 0)
+            if e.error == nil { return }
+        }
+        explanations.removeAll { $0.name == app.name }
+        var e = Explanation(name: app.name, path: app.path)
+        e.answer = Self.isThisApp(app) ? ClaudeCLI.thermalGuard : savedAnswers[app.path]
+        explanations.insert(e, at: 0)
+        // Only the newest answer is shown. Two answers and the app list made the popover taller than the screen.
+        explanations = Array(explanations.prefix(1))
+        guard e.answer == nil, let claude = claudePath else { return }
+        DispatchQueue.global(qos: .userInitiated).async {
+            let r = ClaudeCLI.explain(name: e.name, path: e.path, claude: claude)
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    guard let i = self.explanations.firstIndex(where: { $0.id == e.id }) else { return }
+                    switch r {
+                    case .success(let answer):
+                        self.explanations[i].answer = answer
+                        self.saveAnswer(answer, path: e.path)
+                    case .failure(let f): self.explanations[i].error = f.message
+                    }
+                }
+            }
+        }
+    }
+
+    /// True for the row of Thermal Guard. Its answer is written in the app.
+    static func isThisApp(_ app: AppUsage) -> Bool { app.appPath == Bundle.main.bundlePath }
+
+    /// Answers of Claude by program path, kept on disk. A second question about the same program is then answered at
+    /// once. They are not shown until the user asks again.
+    private var savedAnswers: [String: ClaudeCLI.Answer] = {
+        guard let data = UserDefaults.standard.data(forKey: "claudeAnswers") else { return [:] }
+        return (try? JSONDecoder().decode([String: ClaudeCLI.Answer].self, from: data)) ?? [:]
+    }()
+
+    private func saveAnswer(_ answer: ClaudeCLI.Answer, path: String) {
+        if savedAnswers.count >= 200 { savedAnswers.removeAll() }
+        savedAnswers[path] = answer
+        if let data = try? JSONEncoder().encode(savedAnswers) { UserDefaults.standard.set(data, forKey: "claudeAnswers") }
+    }
+
+    func removeExplanation(_ id: UUID) { explanations.removeAll { $0.id == id } }
+    /// Removes the answer. An answer that comes after this is dropped, because its id is gone.
+    func popoverClosed() {
+        if !explanations.isEmpty { explanations = [] }
+    }
+
     /// Called when a tab page is shown. Reads the data of the page now, so it does not wait for the next reading.
     func pageOpened(_ tab: WindowTab) {
         switch tab {
@@ -800,6 +885,8 @@ final class Monitor: ObservableObject {
         lidClosed = lid.isClosed
         screenLocked = isScreenLocked
         resumeFans("wake")
+        // Claude Code can be installed, logged in or logged out while the Mac sleeps.
+        checkClaude()
     }
 
     /// True while the screen is locked or another user is logged in.
