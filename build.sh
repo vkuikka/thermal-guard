@@ -71,7 +71,9 @@ if [ "$1" = "--release" ]; then
   PROFILE="${NOTARY_PROFILE:-thermal-guard}"
   ZIP="dist/ThermalGuard-$VERSION.zip"
   for f in "$APP/Contents/MacOS/ThermalGuard" "$APP/Contents/Resources/tg-helper"; do
-    lipo "$f" -verify_arch arm64 x86_64 || { echo "$f does not have code for both Intel and Apple silicon."; exit 1; }
+    # Newer versions of lipo take only one arch after -verify_arch, so each arch is checked by itself.
+    { lipo "$f" -verify_arch arm64 && lipo "$f" -verify_arch x86_64; } \
+      || { echo "$f does not have code for both Intel and Apple silicon."; exit 1; }
   done
   # The app sends Apple Events to Spotify. The hardened runtime blocks that without this entitlement.
   ENT=.build/release.entitlements
